@@ -17,18 +17,11 @@ const notificationsRoutes = require("./src/features/notifications/notifications.
 
 const app = express();
 
-// =====================================
-// Server Configuration
-// =====================================
 const PORT = Number(process.env.PORT) || 5000;
-
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
     throw new Error("Invalid PORT configuration");
 }
 
-// =====================================
-// Security Middleware
-// =====================================
 app.disable("x-powered-by");
 
 app.use(cors({
@@ -37,13 +30,8 @@ app.use(cors({
     allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
-app.use(express.json({
-    limit: "10kb"
-}));
+app.use(express.json({ limit: "10kb" }));
 
-// =====================================
-// API Routes
-// =====================================
 app.use("/api/auth", authRoutes);
 app.use("/api/users", usersRoutes);
 app.use("/api/roles", rolesRoutes);
@@ -54,9 +42,6 @@ app.use("/api/beneficiaries", beneficiariesRoutes);
 app.use("/api/audit-logs", auditLogsRoutes);
 app.use("/api/notifications", notificationsRoutes);
 
-// =====================================
-// Home Route
-// =====================================
 app.get("/", (req, res) => {
     return res.status(200).json({
         message: "Welcome to SecureBank API",
@@ -64,9 +49,6 @@ app.get("/", (req, res) => {
     });
 });
 
-// =====================================
-// Not Found Handler
-// =====================================
 app.use((req, res) => {
     return res.status(404).json({
         success: false,
@@ -74,9 +56,6 @@ app.use((req, res) => {
     });
 });
 
-// =====================================
-// Global Error Handler
-// =====================================
 app.use((error, req, res, next) => {
     console.error("Server Error:", error.message);
 
@@ -104,9 +83,10 @@ app.use((error, req, res, next) => {
     });
 });
 
-// =====================================
-// Start Server
-// =====================================
+// Export Express app for Vercel
+module.exports = app;
+
+// Local server startup
 let server;
 
 async function startServer() {
@@ -116,9 +96,7 @@ async function startServer() {
         console.log("Prisma Database Connected Successfully!");
 
         server = app.listen(PORT, () => {
-            console.log(
-                `SecureBank API is running on port ${PORT}`
-            );
+            console.log(`SecureBank API is running on port ${PORT}`);
         });
 
     } catch (error) {
@@ -130,27 +108,24 @@ async function startServer() {
     }
 }
 
-// =====================================
-// Graceful Shutdown
-// =====================================
-async function shutdown(signal) {
-    console.log(`${signal} received. Shutting down...`);
+// Run listener only in local development
+if (!process.env.VERCEL) {
+    startServer();
 
-    if (server) {
-        server.close(async () => {
+    async function shutdown(signal) {
+        console.log(`${signal} received. Shutting down...`);
+
+        if (server) {
+            server.close(async () => {
+                await prisma.$disconnect();
+                process.exit(0);
+            });
+        } else {
             await prisma.$disconnect();
             process.exit(0);
-        });
-    } else {
-        await prisma.$disconnect();
-        process.exit(0);
+        }
     }
+
+    process.on("SIGINT", () => shutdown("SIGINT"));
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
 }
-
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-
-// =====================================
-// Start Application
-// =====================================
-startServer();
