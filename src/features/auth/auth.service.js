@@ -1,0 +1,462 @@
+
+const prisma = require("../../../config/prisma");
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+
+const authRepository = require("./auth.repository");
+
+// =====================================
+// Configuration
+// =====================================
+const ACCESS_TOKEN_LIFETIME = "5m";
+const REFRESH_TOKEN_LIFETIME = "7d";
+const REFRESH_TOKEN_DAYS = 7;
+
+// =====================================
+// Common Error Helper
+// =====================================
+const createError = (message, statusCode) => {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+};
+
+// =====================================
+// Validate Token Configuration
+// =====================================
+const validateTokenSecrets = () => {
+    const accessSecret = process.env.ACCESS_TOKEN_SECRET;
+    const refreshSecret = process.env.REFRESH_TOKEN_SECRET;
+
+    if (
+        !accessSecret ||
+        !refreshSecret ||
+        accessSecret.length < 32 ||
+        refreshSecret.length < 32 ||
+        accessSecret === refreshSecret
+    ) {
+        throw createError(
+            "Authentication service is not configured correctly",
+            500
+        );
+    }
+};
+
+// =====================================
+// Validate Email
+// =====================================
+const normalizeEmail = (email) => {
+    if (typeof email !== "string") {
+        throw createError("Valid email is required", 400);
+    }
+
+    const normalized = email.trim().toLowerCase();
+
+    if (
+        normalized.length > 150 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)
+    ) {
+        throw createError("Invalid email format", 400);
+    }
+
+    return normalized;
+};
+
+// =====================================
+// Validate Password
+// =====================================
+const validatePassword = (password) => {
+    if (
+        typeof password !== "string" ||
+        password.length < 8 ||
+        Buffer.byteLength(password, "utf8") > 72
+    ) {
+        throw createError(
+            "Password must be at least 8 characters and no more than 72 UTF-8 bytes",
+            400
+        );
+    }
+};
+
+// =====================================
+// Token Helpers
+// =====================================
+const generateAccessToken = (user) => {
+    return jwt.sign(
+        {
+            UserID: user.UserID,
+            Email: user.Email,
+            RoleID: user.RoleID,
+            tokenType: "access"
+        },
+        process.env.ACCESS_TOKEN_SECRET,
+        {
+            expiresIn: ACCESS_TOKEN_LIFETIME,
+            algorithm: "HS256"
+        }
+    );
+};
+
+const generateRefreshToken = (user) => {
+    return jwt.sign(
+        {
+            UserID: user.UserID,
+            tokenType: "refresh",
+            jti: crypto.randomUUID()
+        },
+        process.env.REFRESH_TOKEN_SECRET,
+        {
+            expiresIn: REFRESH_TOKEN_LIFETIME,
+            algorithm: "HS256"
+        }
+    );
+};
+
+const hashToken = (token) => {
+    return crypto
+        .createHash("sha256")
+        .update(token)
+        .digest("hex");
+};
+
+// =====================================
+// Record Login Attempt
+// =====================================
+const recordLoginAttempt = async (userId, email, isSuccessful) => {
+    try {
+        await authRepository.createLoginAttempt({
+            userId,
+            email,
+            isSuccessful
+        });
+    } catch (error) {
+        console.error(
+            "Login attempt recording failed:",
+            error.message
+        );
+    }
+};
+
+// =====================================
+// Register Service
+// =====================================
+const register = async ({
+    FullName,
+    Email,
+    Password,
+    Phone
+}) => {
+    if (
+        typeof FullName !== "string" ||
+        !FullName.trim() ||
+        FullName.trim().length > 100
+    ) {
+        throw createError("FullName is required and must not exceed 100 characters", 400);
+    }
+
+    const normalizedEmail = normalizeEmail(Email);
+
+    validatePassword(Password);
+
+    if (
+        Phone !== undefined &&
+        Phone !== null &&
+        (
+            typeof Phone !== "string" ||
+            Phone.trim().length > 30
+        )
+    ) {
+        throw createError("Invalid phone number", 400);
+    }
+
+    const customerRole = await prisma.roles.findUnique({
+        where: { RoleID: 3 }
+    });
+
+    if (!customerRole) {
+        throw createError("Customer role is unavailable", 500);
+    }
+
+    const passwordHash = await bcrypt.hash(Password, 12);
+
+    try {
+        return await prisma.users.create({
+            data: {
+                FullName: FullName.trim(),
+                Email: normalizedEmail,
+                PasswordHash: passwordHash,
+                Phone: Phone ? Phone.trim() : null,
+                RoleID: 3,
+                IsActive: true
+            },
+            select: {
+                UserID: true,
+                FullName: true,
+                Email: true,
+                Phone: true,
+                RoleID: true,
+                IsActive: true,
+                CreatedAt: true
+            }
+        });
+    } catch (error) {
+        if (error.code === "P2002") {
+            throw createError("Email already exists", 409);
+        }
+
+        throw error;
+    }
+};
+
+// =====================================
+// Login Service
+// =====================================
+const login = async ({ Email, Password }) => {
+    validateTokenSecrets();
+
+    const normalizedEmail = normalizeEmail(Email);
+
+    if (
+        typeof Password !== "string" ||
+        !Password ||
+        Buffer.byteLength(Password, "utf8") > 72
+    ) {
+        throw createError("Email or password is incorrect", 401);
+    }
+
+    const user = await authRepository.findUserByEmail(
+        normalizedEmail
+    );
+
+    if (!user || !user.IsActive) {
+        await recordLoginAttempt(
+            user ? user.UserID : null,
+            normalizedEmail,
+            false
+        );
+
+        throw createError(
+            "Invalid email or password",
+            401
+        );
+    }
+
+    const isPasswordValid = await bcrypt.compare(
+        Password,
+        user.PasswordHash
+    );
+
+    if (!isPasswordValid) {
+        await recordLoginAttempt(
+            user.UserID,
+            normalizedEmail,
+            false
+        );
+
+        throw createError(
+            "Invalid email or password",
+            401
+        );
+    }
+
+    const accessToken = generateAccessToken(user);
+    const refreshToken = generateRefreshToken(user);
+
+    const tokenHash = hashToken(refreshToken);
+
+    await authRepository.createRefreshToken({
+        UserID: user.UserID,
+        TokenHash: tokenHash,
+        ExpiresAt: new Date(
+            Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
+        )
+    });
+
+    await recordLoginAttempt(
+        user.UserID,
+        normalizedEmail,
+        true
+    );
+
+    return {
+        accessToken,
+        refreshToken,
+        user: {
+            UserID: user.UserID,
+            FullName: user.FullName,
+            Email: user.Email,
+            Phone: user.Phone,
+            RoleID: user.RoleID,
+            IsActive: user.IsActive
+        }
+    };
+};
+
+// =====================================
+// Refresh Access Token
+// =====================================
+const refreshAccessToken = async (refreshToken) => {
+    validateTokenSecrets();
+
+    if (
+        typeof refreshToken !== "string" ||
+        !refreshToken.trim()
+    ) {
+        throw createError("Refresh token is required", 400);
+    }
+
+    let decoded;
+
+    try {
+        decoded = jwt.verify(
+            refreshToken,
+            process.env.REFRESH_TOKEN_SECRET,
+            {
+                algorithms: ["HS256"]
+            }
+        );
+    } catch {
+        throw createError(
+            "Invalid or expired refresh token",
+            401
+        );
+    }
+
+    if (
+        decoded.tokenType !== "refresh" ||
+        !Number.isSafeInteger(decoded.UserID) ||
+        decoded.UserID <= 0 ||
+        typeof decoded.jti !== "string" ||
+        typeof decoded.exp !== "number"
+    ) {
+        throw createError("Invalid refresh token", 401);
+    }
+
+    const oldTokenHash = hashToken(refreshToken);
+
+    const storedToken =
+        await authRepository.findRefreshTokenByHash(oldTokenHash);
+
+    if (
+        !storedToken ||
+        storedToken.UserID !== decoded.UserID ||
+        storedToken.RevokedAt ||
+        storedToken.ExpiresAt <= new Date()
+    ) {
+        throw createError(
+            "Refresh token is expired, revoked or invalid",
+            401
+        );
+    }
+
+    const user = await authRepository.findUserById(
+        decoded.UserID
+    );
+
+    if (!user || !user.IsActive) {
+        throw createError(
+            "User not found or inactive",
+            403
+        );
+    }
+
+    const newAccessToken = generateAccessToken(user);
+    const newRefreshToken = generateRefreshToken(user);
+
+    const newTokenHash = hashToken(newRefreshToken);
+
+    try {
+        await authRepository.rotateRefreshToken(
+            oldTokenHash,
+            user.UserID,
+            {
+                UserID: user.UserID,
+                TokenHash: newTokenHash,
+                ExpiresAt: new Date(
+                    Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
+                )
+            }
+        );
+    } catch (error) {
+        if (error.code === "REFRESH_TOKEN_REJECTED") {
+            throw createError(
+                "Refresh token has already been used or revoked",
+                401
+            );
+        }
+
+        throw error;
+    }
+
+    return {
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken
+    };
+};
+
+// =====================================
+// Logout
+// =====================================
+const logout = async (refreshToken) => {
+    validateTokenSecrets();
+
+    if (
+        typeof refreshToken !== "string" ||
+        !refreshToken.trim()
+    ) {
+        throw createError("Refresh token is required", 400);
+    }
+
+    let decoded;
+
+    try {
+        decoded = jwt.verify(
+            refreshToken,
+            process.env.REFRESH_TOKEN_SECRET,
+            {
+                algorithms: ["HS256"],
+                ignoreExpiration: true
+            }
+        );
+    } catch {
+        throw createError("Invalid refresh token", 401);
+    }
+
+    if (
+        decoded.tokenType !== "refresh" ||
+        !Number.isSafeInteger(decoded.UserID) ||
+        decoded.UserID <= 0 ||
+        typeof decoded.jti !== "string"
+    ) {
+        throw createError("Invalid refresh token", 401);
+    }
+
+    const tokenHash = hashToken(refreshToken);
+
+    const result = await authRepository.revokeRefreshToken(
+        tokenHash,
+        decoded.UserID
+    );
+
+    if (result.count !== 1) {
+        throw createError(
+            "Refresh token not found or already revoked",
+            401
+        );
+    }
+
+    return {
+        message: "Logout successful"
+    };
+};
+
+// =====================================
+// Export Services
+// =====================================
+module.exports = {
+    register,
+    login,
+    refreshAccessToken,
+    logout
+};

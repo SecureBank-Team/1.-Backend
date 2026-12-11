@@ -1,0 +1,167 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+model Accounts {
+  AccountID                                         BigInt              @id(map: "PK__Accounts__349DA586BF69947B") @default(autoincrement())
+  UserID                                            Int
+  AccountTypeID                                     Int
+  AccountNumber                                     String              @unique(map: "UQ__Accounts__BE2ACD6F3FAEAD37") @db.VarChar(20)
+  Balance                                           Decimal             @default(0, map: "DF__Accounts__Balanc__6EF57B66") @db.Decimal(19, 4)
+  CurrencyCode                                      String              @default("EGP", map: "DF__Accounts__Curren__6FE99F9F") @db.Char(3)
+  AccountStatus                                     String              @default("Active", map: "DF__Accounts__Accoun__70DDC3D8") @db.NVarChar(20)
+  CreatedAt                                         DateTime            @default(dbgenerated("sysdatetime()"), map: "DF__Accounts__Create__71D1E811")
+  AccountTypes                                      AccountTypes        @relation(fields: [AccountTypeID], references: [AccountTypeID], onUpdate: NoAction, map: "FK_Accounts_AccountTypes")
+  Users                                             Users               @relation(fields: [UserID], references: [UserID], onUpdate: NoAction, map: "FK_Accounts_Users")
+  TransactionLedger                                 TransactionLedger[]
+  Transactions_Transactions_FromAccountIDToAccounts Transactions[]      @relation("Transactions_FromAccountIDToAccounts")
+  Transactions_Transactions_ToAccountIDToAccounts   Transactions[]      @relation("Transactions_ToAccountIDToAccounts")
+}
+
+model AccountTypes {
+  AccountTypeID Int        @id(map: "PK__AccountT__8F95854F399D4B87") @default(autoincrement())
+  TypeName      String     @unique(map: "UQ__AccountT__D4E7DFA8C3B48A55") @db.NVarChar(50)
+  Description   String?    @db.NVarChar(255)
+  IsActive      Boolean    @default(true, map: "DF__AccountTy__IsAct__6B24EA82")
+  Accounts      Accounts[]
+}
+
+model AuditLogs {
+  LogID      BigInt   @id(map: "PK__AuditLog__5E5499A861BA349B") @default(autoincrement())
+  UserID     Int?
+  ActionType String   @db.NVarChar(100)
+  TableName  String?  @db.NVarChar(100)
+  RecordID   BigInt?
+  Details    String?  @db.NVarChar(500)
+  IPAddress  String?  @db.VarChar(45)
+  CreatedAt  DateTime @default(dbgenerated("sysdatetime()"), map: "DF__AuditLogs__Creat__08B54D69")
+  Users      Users?   @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_AuditLogs_Users")
+}
+
+model Beneficiaries {
+  BeneficiaryID   BigInt   @id(map: "PK__Benefici__3FBA95D55ECC4A61") @default(autoincrement())
+  UserID          Int
+  BeneficiaryName String   @db.NVarChar(100)
+  AccountNumber   String   @db.VarChar(20)
+  Nickname        String?  @db.NVarChar(50)
+  CreatedAt       DateTime @default(dbgenerated("sysdatetime()"), map: "DF__Beneficia__Creat__01142BA1")
+  Users           Users    @relation(fields: [UserID], references: [UserID], onUpdate: NoAction, map: "FK_Beneficiaries_Users")
+}
+
+model Employees {
+  EmployeeID Int      @id(map: "PK__Employee__7AD04FF1FBC101F0") @default(autoincrement())
+  UserID     Int      @unique(map: "UQ__Employee__1788CCAD347068DF")
+  Department String?  @db.NVarChar(100)
+  JobTitle   String?  @db.NVarChar(100)
+  HireDate   DateTime @default(dbgenerated("CONVERT([date],getdate())"), map: "DF__Employees__HireD__66603565") @db.Date
+  Users      Users    @relation(fields: [UserID], references: [UserID], onUpdate: NoAction, map: "FK_Employees_Users")
+}
+
+model LoginAttempts {
+  AttemptID    BigInt   @id(map: "PK__LoginAtt__891A6886310C87FD") @default(autoincrement())
+  UserID       Int?
+  Email        String   @db.NVarChar(150)
+  IsSuccessful Boolean
+  AttemptTime  DateTime @default(dbgenerated("sysdatetime()"), map: "DF__LoginAtte__Attem__04E4BC85")
+  Users        Users?   @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_LoginAttempts_Users")
+}
+
+model Notifications {
+  NotificationID   BigInt   @id(map: "PK__Notifica__20CF2E3219063ED8") @default(autoincrement())
+  UserID           Int
+  Title            String   @db.NVarChar(100)
+  Message          String   @db.NVarChar(500)
+  NotificationType String   @db.NVarChar(50)
+  IsRead           Boolean  @default(false, map: "DF__Notificat__IsRea__151B244E")
+  CreatedAt        DateTime @default(dbgenerated("sysdatetime()"), map: "DF__Notificat__Creat__160F4887")
+  Users            Users    @relation(fields: [UserID], references: [UserID], onUpdate: NoAction, map: "FK_Notifications_Users")
+}
+
+model Permissions {
+  PermissionID    Int               @id(map: "PK__Permissi__EFA6FB0F61A0E04D") @default(autoincrement())
+  PermissionName  String            @unique(map: "UQ__Permissi__0FFDA357D022C706") @db.NVarChar(100)
+  Description     String?           @db.NVarChar(255)
+  CreatedAt       DateTime          @default(dbgenerated("sysdatetime()"), map: "DF__Permissio__Creat__0D7A0286")
+  RolePermissions RolePermissions[]
+}
+
+model RolePermissions {
+  RolePermissionID Int         @id(map: "PK__RolePerm__120F469A3D9D02A0") @default(autoincrement())
+  RoleID           Int
+  PermissionID     Int
+  Permissions      Permissions @relation(fields: [PermissionID], references: [PermissionID], onUpdate: NoAction, map: "FK_RolePermissions_Permissions")
+  Roles            Roles       @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_RolePermissions_Roles")
+
+  @@unique([RoleID, PermissionID], map: "UQ_RolePermissions")
+}
+
+model Roles {
+  RoleID          Int               @id(map: "PK__Roles__8AFACE3AE7FC7F79") @default(autoincrement())
+  RoleName        String            @unique(map: "UQ__Roles__8A2B61602DDD6849") @db.NVarChar(30)
+  RolePermissions RolePermissions[]
+  Users           Users[]
+}
+
+model TransactionLedger {
+  LedgerID      BigInt       @id(map: "PK__Transact__AE70E0AFEE82BAA8") @default(autoincrement())
+  TransactionID BigInt
+  AccountID     BigInt
+  EntryType     String       @db.NVarChar(10)
+  Amount        Decimal      @db.Decimal(19, 4)
+  CreatedAt     DateTime     @default(dbgenerated("sysdatetime()"), map: "DF__Transacti__Creat__1AD3FDA4")
+  Accounts      Accounts     @relation(fields: [AccountID], references: [AccountID], onUpdate: NoAction, map: "FK_Ledger_Accounts")
+  Transactions  Transactions @relation(fields: [TransactionID], references: [TransactionID], onUpdate: NoAction, map: "FK_Ledger_Transactions")
+}
+
+model Transactions {
+  TransactionID                                 BigInt              @id(map: "PK__Transact__55433A4B4C90699F") @default(autoincrement())
+  FromAccountID                                 BigInt?
+  ToAccountID                                   BigInt?
+  TransactionType                               String              @db.NVarChar(20)
+  Amount                                        Decimal             @db.Decimal(19, 4)
+  TransactionStatus                             String              @default("Completed", map: "DF__Transacti__Trans__787EE5A0") @db.NVarChar(20)
+  Description                                   String?             @db.NVarChar(255)
+  CreatedAt                                     DateTime            @default(dbgenerated("sysdatetime()"), map: "DF__Transacti__Creat__797309D9")
+  ReferenceNumber                               String              @unique(map: "IX_Transactions_ReferenceNumber") @default(dbgenerated("newid()"), map: "DF__Transacti__Refer__17F790F9") @db.UniqueIdentifier
+  TransactionLedger                             TransactionLedger[]
+  Accounts_Transactions_FromAccountIDToAccounts Accounts?           @relation("Transactions_FromAccountIDToAccounts", fields: [FromAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_FromAccount")
+  Accounts_Transactions_ToAccountIDToAccounts   Accounts?           @relation("Transactions_ToAccountIDToAccounts", fields: [ToAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_ToAccount")
+}
+
+model Users {
+  UserID        Int             @id(map: "PK__Users__1788CCACA3DE6CEE") @default(autoincrement())
+  FullName      String          @db.NVarChar(100)
+  Email         String          @unique(map: "UQ__Users__A9D10534CDE963BA") @db.NVarChar(150)
+  PasswordHash  String          @db.NVarChar(255)
+  Phone         String?         @db.NVarChar(20)
+  RoleID        Int
+  IsActive      Boolean         @default(true, map: "DF__Users__IsActive__60A75C0F")
+  CreatedAt     DateTime        @default(dbgenerated("sysdatetime()"), map: "DF__Users__CreatedAt__619B8048")
+  Accounts      Accounts[]
+  AuditLogs     AuditLogs[]
+  Beneficiaries Beneficiaries[]
+  Employees     Employees?
+  LoginAttempts LoginAttempts[]
+  Notifications Notifications[]
+  RefreshTokens RefreshTokens[]
+  Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
+}
+
+model RefreshTokens {
+  RefreshTokenID      BigInt    @id @default(autoincrement())
+  UserID              Int
+  TokenHash           String    @unique @db.VarChar(64)
+  ExpiresAt           DateTime
+  CreatedAt           DateTime  @default(dbgenerated("sysdatetime()"))
+  RevokedAt           DateTime?
+  ReplacedByTokenHash String?   @db.VarChar(64)
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([UserID])
+}
