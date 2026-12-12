@@ -122,11 +122,89 @@ const logout = async (req, res) => {
 };
 
 // =====================================
+// Change Password
+// =====================================
+const changePassword = async (req, res) => {
+    try {
+        const { CurrentPassword, NewPassword } = req.body || {};
+
+        const result = await authService.changePassword(
+            req.user,
+            { CurrentPassword, NewPassword }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        return handleError(
+            res,
+            error,
+            "Password change failed"
+        );
+    }
+};
+
+// =====================================
+// Request Password Reset
+// =====================================
+const requestPasswordReset = async (req, res) => {
+    try {
+        const { Email } = req.body || {};
+
+        const result = await authService.requestPasswordReset({ Email });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        return handleError(
+            res,
+            error,
+            "Password reset request failed"
+        );
+    }
+};
+
+// =====================================
+// Reset Password
+// =====================================
+const resetPassword = async (req, res) => {
+    try {
+        const { Token, NewPassword } = req.body || {};
+
+        const result = await authService.resetPassword({
+            Token,
+            NewPassword
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        return handleError(
+            res,
+            error,
+            "Password reset failed"
+        );
+    }
+};
+
+// =====================================
 // Export Controllers
 // =====================================
 module.exports = {
     register,
     login,
     refreshToken,
-    logout
+    logout,
+    changePassword,
+    requestPasswordReset,
+    resetPassword
 };
