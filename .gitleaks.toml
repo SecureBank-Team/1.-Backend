@@ -13,6 +13,9 @@ paths = [
     '''test/auth\.middleware\.test\.js''',
     '''test/auth\.service\.test\.js''',
     '''test/authorization\.routes\.test\.js''',
+    # Lists SQL Server constraint and index names, one of which ("RefreshTokens_
+    # CreatedAt_df") has enough entropy to trip the generic-api-key rule.
+    '''test/migrations/rolekey-migration\.test\.js''',
 ]
 
 [[allowlists]]
