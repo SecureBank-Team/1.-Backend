@@ -19,6 +19,82 @@ const findUserById = async (userId) => {
     });
 };
 
+// Resolve role names for registration without assuming database RoleID values.
+const findRolesByNormalizedName = async (roleName) => {
+    const normalizedName = typeof roleName === "string"
+        ? roleName.trim().toLowerCase()
+        : "";
+    if (!normalizedName) return [];
+
+    const roles = await prisma.roles.findMany({
+        select: {
+            RoleID: true,
+            RoleName: true
+        }
+    });
+
+    return roles.filter((role) =>
+        typeof role.RoleName === "string" &&
+        role.RoleName.trim().toLowerCase() === normalizedName
+    );
+};
+
+// Current role and permissions are resolved from database relations on every
+// authenticated request. RoleKey requires the separately approved schema/client
+// migration; query failures intentionally propagate so auth middleware fails closed.
+const findAuthenticatedPrincipalByUserId = async (userId) => {
+    const user = await prisma.users.findUnique({
+        where: { UserID: Number(userId) },
+        select: {
+            UserID: true,
+            FullName: true,
+            Email: true,
+            RoleID: true,
+            IsActive: true,
+            Roles: {
+                select: {
+                    RoleKey: true,
+                    RolePermissions: {
+                        select: {
+                            Permissions: {
+                                select: { PermissionName: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    if (!user) return null;
+
+    // Detect duplicate normalized canonical keys rather than selecting one.
+    const roles = await prisma.roles.findMany({
+        select: { RoleKey: true }
+    });
+    const roleKey = user.Roles?.RoleKey;
+    const normalizedKey = typeof roleKey === "string"
+        ? roleKey.trim().toUpperCase()
+        : null;
+    const matchingRoleCount = normalizedKey
+        ? roles.filter((role) => typeof role.RoleKey === "string" &&
+            role.RoleKey.trim().toUpperCase() === normalizedKey).length
+        : 0;
+
+    return {
+        UserID: user.UserID,
+        FullName: user.FullName,
+        Email: user.Email,
+        RoleID: user.RoleID,
+        IsActive: user.IsActive,
+        RoleKey: roleKey,
+        permissions: (user.Roles?.RolePermissions || [])
+            .map((item) => item.Permissions?.PermissionName)
+            .filter((permission) => typeof permission === "string"),
+        matchingRoleCount
+    };
+};
+
 // =====================================
 // Create Refresh Token
 // =====================================
@@ -142,6 +218,8 @@ const createLoginAttempt = async ({
 module.exports = {
     findUserByEmail,
     findUserById,
+    findRolesByNormalizedName,
+    findAuthenticatedPrincipalByUserId,
     createRefreshToken,
     findRefreshTokenByHash,
     revokeRefreshToken,

@@ -91,7 +91,6 @@ const generateAccessToken = (user) => {
         {
             UserID: user.UserID,
             Email: user.Email,
-            RoleID: user.RoleID,
             tokenType: "access"
         },
         process.env.ACCESS_TOKEN_SECRET,
@@ -288,13 +287,12 @@ const register = async ({
         throw createError("Invalid phone number", 400);
     }
 
-    const customerRole = await prisma.roles.findUnique({
-        where: { RoleID: 3 }
-    });
-
-    if (!customerRole) {
+    const customerRoles = await authRepository.findRolesByNormalizedName("customer");
+    if (!Array.isArray(customerRoles) || customerRoles.length !== 1 ||
+        !Number.isSafeInteger(customerRoles[0]?.RoleID) || customerRoles[0].RoleID <= 0) {
         throw createError("Customer role is unavailable", 500);
     }
+    const customerRole = customerRoles[0];
 
     const passwordHash = await bcrypt.hash(Password, 12);
 
@@ -305,7 +303,9 @@ const register = async ({
                 Email: normalizedEmail,
                 PasswordHash: passwordHash,
                 Phone: Phone ? Phone.trim() : null,
-                RoleID: 3,
+                // RoleID is used here only as the foreign key for the resolved
+                // normalized Customer role, never as an authorization value.
+                RoleID: customerRole.RoleID,
                 IsActive: true
             },
             select: {

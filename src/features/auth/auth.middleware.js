@@ -1,124 +1,88 @@
-
 const jwt = require("jsonwebtoken");
-const prisma = require("../../../config/prisma");
+const authRepository = require("./auth.repository");
 
-// =====================================
-// Authentication Middleware
-// =====================================
-const authenticateToken = async (req, res, next) => {
+const CANONICAL_ROLE_KEYS = new Set(["ADMIN", "CUSTOMER", "AUDITOR"]);
+
+const invalidToken = (res, message = "Invalid access token") =>
+    res.status(401).json({ success: false, message });
+
+const isValidPrincipal = (principal) => {
+    if (!principal || typeof principal !== "object" || !principal.IsActive) return false;
+    if (!Number.isSafeInteger(principal.UserID) || principal.UserID <= 0) return false;
+    if (typeof principal.RoleKey !== "string" ||
+        principal.RoleKey !== principal.RoleKey.trim() ||
+        !CANONICAL_ROLE_KEYS.has(principal.RoleKey)) return false;
+    if (principal.matchingRoleCount !== 1) return false;
+    return Array.isArray(principal.permissions) &&
+        principal.permissions.every((permission) =>
+            typeof permission === "string" && Boolean(permission.trim())
+        );
+};
+
+const createAuthenticateToken = ({
+    jwtVerifier = jwt,
+    resolvePrincipal = authRepository.findAuthenticatedPrincipalByUserId,
+    logger = console
+} = {}) => async (req, res, next) => {
     const accessSecret = process.env.ACCESS_TOKEN_SECRET;
 
-    if (
-        !accessSecret ||
-        accessSecret.length < 32
-    ) {
-        console.error("ACCESS_TOKEN_SECRET is missing or weak");
-
+    if (!accessSecret || accessSecret.length < 32) {
+        logger.error("ACCESS_TOKEN_SECRET is missing or weak");
         return res.status(500).json({
             success: false,
             message: "Authentication service is not configured"
         });
     }
 
-    const authHeader = req.headers.authorization;
-
-    if (
-        !authHeader ||
-        !authHeader.startsWith("Bearer ")
-    ) {
-        return res.status(401).json({
-            success: false,
-            message: "Access token is required"
-        });
+    const authHeader = req.headers?.authorization;
+    if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ success: false, message: "Access token is required" });
     }
 
     const token = authHeader.slice(7).trim();
-
-    if (!token) {
-        return res.status(401).json({
-            success: false,
-            message: "Access token is required"
-        });
-    }
+    if (!token) return res.status(401).json({ success: false, message: "Access token is required" });
 
     let decoded;
-
     try {
-        decoded = jwt.verify(
-            token,
-            accessSecret,
-            {
-                algorithms: ["HS256"]
-            }
-        );
-
-        if (
+        decoded = jwtVerifier.verify(token, accessSecret, { algorithms: ["HS256"] });
+        if (!decoded || typeof decoded !== "object" ||
             decoded.tokenType !== "access" ||
-            !Number.isSafeInteger(decoded.UserID) ||
-            decoded.UserID <= 0 ||
-            typeof decoded.exp !== "number" ||
-            typeof decoded.iat !== "number"
-        ) {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid access token"
-            });
+            !Number.isSafeInteger(decoded.UserID) || decoded.UserID <= 0 ||
+            typeof decoded.exp !== "number" || typeof decoded.iat !== "number") {
+            return invalidToken(res);
         }
-
     } catch (error) {
-        if (
-            error.name === "JsonWebTokenError" ||
-            error.name === "TokenExpiredError" ||
-            error.name === "NotBeforeError"
-        ) {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid or expired access token"
-            });
+        if (["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(error.name)) {
+            return invalidToken(res, "Invalid or expired access token");
         }
-
-        console.error("JWT Verification Error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Authentication error"
-        });
+        logger.error("JWT Verification Error:", error.message);
+        return res.status(500).json({ success: false, message: "Authentication error" });
     }
 
     try {
-        const user = await prisma.users.findUnique({
-            where: {
-                UserID: decoded.UserID
-            },
-            select: {
-                UserID: true,
-                FullName: true,
-                Email: true,
-                RoleID: true,
-                IsActive: true
-            }
-        });
-
-        if (!user || !user.IsActive) {
-            return res.status(401).json({
-                success: false,
-                message: "User account is unavailable"
-            });
+        // Only the verified UserID is used to resolve the current principal.
+        // All role and permission claims in the token are deliberately ignored.
+        const principal = await resolvePrincipal(decoded.UserID);
+        if (!principal || !principal.IsActive) {
+            return res.status(401).json({ success: false, message: "User account is unavailable" });
+        }
+        if (!isValidPrincipal(principal)) {
+            return res.status(403).json({ success: false, message: "User role is unavailable" });
         }
 
         req.user = {
-            UserID: user.UserID,
-            FullName: user.FullName,
-            Email: user.Email,
-            RoleID: user.RoleID,
+            UserID: principal.UserID,
+            FullName: principal.FullName,
+            Email: principal.Email,
+            // Temporary compatibility only; authorization must use RoleKey.
+            RoleID: principal.RoleID,
+            roleKey: principal.RoleKey,
+            permissions: [...principal.permissions],
             tokenType: "access"
         };
-
         return next();
-
     } catch (error) {
-        console.error("Authentication Database Error:", error.message);
-
+        logger.error("Authentication Principal Lookup Error:", error.message);
         return res.status(500).json({
             success: false,
             message: "Unable to authenticate user"
@@ -126,6 +90,10 @@ const authenticateToken = async (req, res, next) => {
     }
 };
 
+const authenticateToken = createAuthenticateToken();
+
 module.exports = {
-    authenticateToken
+    authenticateToken,
+    createAuthenticateToken,
+    isValidPrincipal
 };
