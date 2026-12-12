@@ -1,0 +1,302 @@
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const projectRoot = path.resolve(__dirname, "../..");
+const schemaPath = path.join(projectRoot, "prisma", "schema.prisma");
+const baselinePath = path.join(projectRoot, "prisma", "migrations", "0_baseline", "migration.sql");
+const roleKeyMigrationPath = path.join(
+    projectRoot,
+    "prisma",
+    "migrations",
+    "20261212000000_role_key_and_permissions",
+    "migration.sql"
+);
+const preflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-preflight.sql");
+const postflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-postflight.sql");
+
+const schema = fs.readFileSync(schemaPath, "utf8");
+const baseline = fs.readFileSync(baselinePath, "utf8");
+const migration = fs.readFileSync(roleKeyMigrationPath, "utf8");
+const preflight = fs.readFileSync(preflightPath, "utf8");
+const postflight = fs.readFileSync(postflightPath, "utf8");
+
+const expectedCheckNames = [
+    "CK_Accounts_Balance",
+    "CK_Accounts_Status",
+    "CK_Ledger_Amount",
+    "CK_Ledger_EntryType",
+    "CK_Transactions_Amount",
+    "CK_Transactions_Status",
+    "CK_Transactions_Type"
+];
+
+test("RoleKey Prisma field is nullable and does not claim unsupported Prisma uniqueness", () => {
+    assert.match(schema, /RoleKey\s+String\?\s+@db\.NVarChar\(20\)/);
+    const rolesModel = schema.match(/model Roles \{([\s\S]*?)\n\}/)?.[1];
+    assert.ok(rolesModel);
+    assert.doesNotMatch(rolesModel, /RoleKey[^\n]*@unique/);
+    assert.doesNotMatch(rolesModel, /@@unique\(\[RoleKey\]/);
+});
+
+test("baseline carries all verified SQL Server key, unique, default, and FK names", () => {
+    const requiredNames = [
+        "PK__Accounts__349DA586DB8F06CD", "PK__AccountT__8F95854F5FB60E1F",
+        "PK__AuditLog__5E5499A89BAD0D8A", "PK__Benefici__3FBA95D533818C73",
+        "PK__Employee__7AD04FF1DBC3E458", "PK__LoginAtt__891A6886A0A3EF03",
+        "PK__Notifica__20CF2E32AD0260DC", "PK__Permissi__EFA6FB0F112C06DF",
+        "PK__RolePerm__120F469AD2BE211D", "PK__Roles__8AFACE3AF4628159",
+        "PK__Transact__AE70E0AFD8034E20", "PK__Transact__55433A4BE7D1512B",
+        "PK__Users__1788CCACBE5F6378", "UQ__Accounts__BE2ACD6F1F51AFF0",
+        "UQ__AccountT__D4E7DFA8A4663803", "UQ__Employee__1788CCADC9FA499B",
+        "UQ__Permissi__0FFDA357C9327C22", "UQ__Roles__8A2B616099ACB423",
+        "UQ__Users__A9D10534DB5DB19E", "UQ_RolePermissions",
+        "IX_Transactions_ReferenceNumber", "RefreshTokens_TokenHash_key",
+        "RefreshTokens_UserID_idx", "FK_Users_Roles", "FK_Employees_Users"
+    ];
+    for (const name of requiredNames) assert.ok(baseline.includes(name), `baseline missing ${name}`);
+    assert.match(baseline, /CREATE TABLE \[dbo\]\.\[Roles\]/);
+    assert.doesNotMatch(baseline, /RoleKey/);
+});
+
+test("baseline preserves every reviewed CHECK constraint as trusted SQL", () => {
+    for (const name of expectedCheckNames) {
+        assert.match(baseline, new RegExp(`WITH CHECK ADD CONSTRAINT \\[${name}\\]`));
+    }
+    assert.equal((baseline.match(/WITH CHECK ADD CONSTRAINT/g) || []).length, 7);
+});
+
+test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
+    assert.match(migration, /SET XACT_ABORT ON/);
+    assert.match(migration, /SET TRANSACTION ISOLATION LEVEL SERIALIZABLE/);
+    assert.match(migration, /BEGIN TRY[\s\S]*BEGIN TRANSACTION/);
+    assert.match(migration, /BEGIN CATCH[\s\S]*ROLLBACK TRANSACTION[\s\S]*THROW/);
+    assert.match(migration, /CREATE UNIQUE NONCLUSTERED INDEX UX_Roles_RoleKey_NonNull\s+ON dbo\.Roles \(RoleKey\)\s+WHERE RoleKey IS NOT NULL/);
+    assert.match(migration, /COL_LENGTH\(N'dbo\.Roles', N'RoleKey'\)[\s\S]*THROW/);
+});
+
+test("migration resolves role and permission rows by normalized names, never seeded numeric IDs", () => {
+    assert.match(migration, /UPPER\(LTRIM\(RTRIM\(r\.RoleName\)\)\)/);
+    assert.match(migration, /UPPER\(LTRIM\(RTRIM\(p\.PermissionName\)\)\)/);
+    assert.doesNotMatch(migration, /RoleID\s*=\s*[1-9][0-9]*/);
+    assert.doesNotMatch(migration, /PermissionID\s*=\s*[1-9][0-9]*/);
+    assert.match(migration, /THROW 51005/);
+    assert.match(migration, /THROW 51008/);
+});
+
+test("migration reconciles only Customer and Auditor and asserts unchanged Admin and unmanaged links", () => {
+    assert.match(migration, /r\.RoleKey = N'CUSTOMER'/);
+    assert.match(migration, /r\.RoleKey = N'AUDITOR'/);
+    assert.match(migration, /@AdminPermissionsBefore/);
+    assert.match(migration, /@UnmanagedPermissionsBefore/);
+    assert.match(migration, /@UsersBefore/);
+    assert.match(migration, /@EmployeesBefore/);
+    assert.doesNotMatch(migration, /UPDATE\s+dbo\.Users/i);
+    assert.doesNotMatch(migration, /UPDATE\s+dbo\.Employees/i);
+});
+
+test("verification scripts contain read-only catalog and SELECT checks", () => {
+    for (const [name, sql] of [["preflight", preflight], ["postflight", postflight]]) {
+        assert.match(sql, /sys\.indexes/);
+        assert.match(sql, /sys\.check_constraints/);
+        assert.match(sql, /sys\.foreign_keys/);
+        assert.match(sql, /SELECT/i);
+        assert.doesNotMatch(sql, /\b(INSERT\s+INTO|UPDATE\s+dbo\.|DELETE\s+FROM|ALTER\s+TABLE|CREATE\s+(TABLE|INDEX)|DROP\s+(TABLE|INDEX|DATABASE)|MERGE\s+INTO)\b/i, `${name} must not write`);
+    }
+    assert.match(postflight, /has_filter = 1/);
+    assert.match(postflight, /is_unique = 1/);
+    assert.match(postflight, /filter_definition/);
+});
+
+const server = process.env.ROLEKEY_TEST_SQL_SERVER || "";
+const integrationEnabled = process.env.ROLEKEY_SQLSERVER_TESTS === "1";
+const isLocalServer = /^(?:\.|localhost|\(local\)|127(?:\.\d{1,3}){3})(?:\\[A-Za-z0-9_$-]+)?$/i.test(server);
+
+function sqlcmd(args) {
+    const result = spawnSync("sqlcmd", args, {
+        cwd: projectRoot,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 120000
+    });
+    if (result.error) throw new Error(`sqlcmd launch failed: ${result.error.code || "unknown"}`);
+    if (result.status !== 0) throw new Error(`sqlcmd failed with exit code ${result.status}`);
+    return result.stdout.trim();
+}
+
+function runSql(database, sql) {
+    return sqlcmd(["-S", server, "-d", database, "-E", "-b", "-W", "-h", "-1", "-Q", `SET NOCOUNT ON; ${sql}`]);
+}
+
+function runFile(database, file) {
+    sqlcmd(["-S", server, "-d", database, "-E", "-b", "-W", "-h", "-1", "-i", file]);
+}
+
+function quoteIdentifier(value) {
+    if (!/^SecureBankRoleKeyTest_[A-Za-z0-9_]+$/.test(value)) throw new Error("Unsafe test database identifier");
+    return `[${value}]`;
+}
+
+let dbSequence = 0;
+async function withDisposableDatabase(callback) {
+    if (!integrationEnabled || !isLocalServer) return;
+    const database = `SecureBankRoleKeyTest_${process.pid}_${Date.now()}_${dbSequence++}`;
+    const quoted = quoteIdentifier(database);
+    sqlcmd(["-S", server, "-d", "master", "-E", "-b", "-Q", `CREATE DATABASE ${quoted} COLLATE SQL_Latin1_General_CP1_CI_AS;`]);
+    try {
+        runFile(database, baselinePath);
+        runSql(database, `CREATE TABLE dbo._prisma_migrations (migration_name nvarchar(255) NOT NULL, finished_at datetime2 NULL, rolled_back_at datetime2 NULL); INSERT INTO dbo._prisma_migrations (migration_name, finished_at) VALUES (N'0_baseline', SYSUTCDATETIME());`);
+        seedFixture(database);
+        await callback(database);
+    } finally {
+        sqlcmd(["-S", server, "-d", "master", "-E", "-b", "-Q", `IF DB_ID(N'${database}') IS NOT NULL BEGIN ALTER DATABASE ${quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${quoted}; END;`]);
+    }
+}
+
+function seedFixture(database) {
+    const seed = `
+INSERT INTO dbo.Roles (RoleName) VALUES (N'Admin'), (N'Employee'), (N'Customer'), (N'Auditor'), (N'Support');
+INSERT INTO dbo.Permissions (PermissionName) VALUES
+ (N'ViewAccounts'), (N'CreateAccount'), (N'UpdateAccount'), (N'FreezeAccount'),
+ (N'ViewTransactions'), (N'MakeDeposit'), (N'MakeWithdrawal'), (N'MakeTransfer'),
+ (N'ManageUsers'), (N'ManageEmployees'), (N'ViewAuditLogs'), (N'ManageBeneficiaries'),
+ (N'ManageAccountTypes'), (N'CloseAccount'), (N'ManageRoles');
+INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+SELECT r.RoleID, p.PermissionID FROM dbo.Roles r CROSS JOIN dbo.Permissions p WHERE UPPER(r.RoleName) = N'ADMIN';
+INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+SELECT r.RoleID, p.PermissionID FROM dbo.Roles r JOIN (VALUES
+ (N'CreateAccount'), (N'FreezeAccount'), (N'MakeDeposit'), (N'MakeWithdrawal'),
+ (N'UpdateAccount'), (N'ViewAccounts'), (N'ViewTransactions')
+) ep(PermissionName) ON 1=1 JOIN dbo.Permissions p ON p.PermissionName=ep.PermissionName WHERE UPPER(r.RoleName)=N'EMPLOYEE';
+INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+SELECT r.RoleID, p.PermissionID FROM dbo.Roles r JOIN (VALUES
+ (N'MakeDeposit'), (N'MakeTransfer'), (N'MakeWithdrawal'), (N'ManageBeneficiaries'),
+ (N'ViewAccounts'), (N'ViewTransactions')
+) cp(PermissionName) ON 1=1 JOIN dbo.Permissions p ON p.PermissionName=cp.PermissionName WHERE UPPER(r.RoleName)=N'CUSTOMER';
+INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+SELECT r.RoleID, p.PermissionID FROM dbo.Roles r JOIN (VALUES (N'CreateAccount'), (N'ViewAccounts')) ap(PermissionName) ON 1=1
+JOIN dbo.Permissions p ON p.PermissionName=ap.PermissionName WHERE UPPER(r.RoleName)=N'AUDITOR';
+INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+SELECT r.RoleID, p.PermissionID FROM dbo.Roles r JOIN dbo.Permissions p ON p.PermissionName=N'ViewAuditLogs' WHERE UPPER(r.RoleName)=N'SUPPORT';
+INSERT INTO dbo.Users (FullName, Email, PasswordHash, RoleID)
+SELECT v.FullName, v.Email, N'test-only-hash', r.RoleID FROM (VALUES
+ (N'Fixture Admin', N'admin.fixture@example.invalid', N'ADMIN'),
+ (N'Fixture Employee', N'employee.fixture@example.invalid', N'EMPLOYEE'),
+ (N'Fixture Customer', N'customer.fixture@example.invalid', N'CUSTOMER'),
+ (N'Fixture Support', N'support.fixture@example.invalid', N'SUPPORT')
+) v(FullName, Email, RoleName) JOIN dbo.Roles r ON UPPER(r.RoleName)=v.RoleName;
+INSERT INTO dbo.Employees (UserID, Department, JobTitle)
+SELECT UserID, N'Fixture', N'Preservation Test' FROM dbo.Users WHERE Email=N'employee.fixture@example.invalid';`;
+    runSql(database, seed);
+}
+
+function snapshot(database) {
+    return runSql(database, `SELECT
+JSON_QUERY((SELECT RoleID, RoleName FROM dbo.Roles ORDER BY RoleID FOR JSON PATH)) AS roles,
+JSON_QUERY((SELECT UserID, RoleID FROM dbo.Users ORDER BY UserID FOR JSON PATH)) AS users,
+JSON_QUERY((SELECT EmployeeID, UserID FROM dbo.Employees ORDER BY EmployeeID FOR JSON PATH)) AS employees,
+JSON_QUERY((SELECT r.RoleName, p.PermissionName FROM dbo.Roles r JOIN dbo.RolePermissions rp ON rp.RoleID=r.RoleID JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID ORDER BY r.RoleName,p.PermissionName FOR JSON PATH)) AS assignments
+FOR JSON PATH, WITHOUT_ARRAY_WRAPPER;`);
+}
+
+const rollbackAssertions = `
+IF COL_LENGTH(N'dbo.Roles', N'RoleKey') IS NOT NULL THROW 51990, 'Unexpected residual RoleKey column.', 1;
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'UX_Roles_RoleKey_NonNull') THROW 51991, 'Unexpected residual RoleKey index.', 1;
+`;
+
+function expectMigrationFailure(database, mutateSql, extraAssertions = "") {
+    if (mutateSql) runSql(database, mutateSql);
+    const before = snapshot(database);
+    let failed = false;
+    try {
+        runFile(database, roleKeyMigrationPath);
+    } catch {
+        failed = true;
+    }
+    assert.equal(failed, true, "migration should fail for invalid test fixture");
+    runSql(database, `${rollbackAssertions}\n${extraAssertions}`);
+    assert.equal(snapshot(database), before, "failure must leave all role, permission, user, and employee snapshots unchanged");
+}
+
+const integrationSkip = !integrationEnabled
+    ? "Set ROLEKEY_SQLSERVER_TESTS=1 and ROLEKEY_TEST_SQL_SERVER to a local disposable SQL Server instance."
+    : !isLocalServer
+        ? "Integration tests refuse non-local SQL Server targets."
+        : false;
+
+test("SQL Server baseline creates the verified schema, including all seven checks", { skip: integrationSkip }, async () => {
+    await withDisposableDatabase(async (database) => {
+        runSql(database, `
+IF (SELECT COUNT_BIG(*) FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo') <> 14
+    THROW 51900, 'Baseline table count mismatch.', 1;
+IF (SELECT COUNT_BIG(*) FROM sys.check_constraints WHERE is_disabled=0 AND is_not_trusted=0) <> 7
+    THROW 51901, 'Baseline CHECK constraint count mismatch.', 1;
+IF (SELECT COUNT_BIG(*) FROM sys.foreign_keys WHERE is_disabled=0 AND is_not_trusted=0) <> 15
+    THROW 51902, 'Baseline trusted foreign key count mismatch.', 1;
+IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE name IN
+ (N'PK__Roles__8AFACE3AF4628159', N'UQ__Roles__8A2B616099ACB423')) = 0
+    THROW 51903, 'Baseline role key constraints are absent.', 1;
+IF EXISTS (SELECT name FROM (VALUES
+ (N'CK_Accounts_Balance'), (N'CK_Accounts_Status'), (N'CK_Ledger_Amount'),
+ (N'CK_Ledger_EntryType'), (N'CK_Transactions_Amount'), (N'CK_Transactions_Status'),
+ (N'CK_Transactions_Type')) expected(name)
+ WHERE NOT EXISTS (SELECT 1 FROM sys.check_constraints cc WHERE cc.name=expected.name AND cc.is_disabled=0 AND cc.is_not_trusted=0))
+    THROW 51904, 'One or more named baseline checks are absent.', 1;
+`);
+    });
+});
+
+test("SQL Server migration succeeds and preserves approved and unmanaged role state", { skip: integrationSkip }, async () => {
+    await withDisposableDatabase(async (database) => {
+        runFile(database, roleKeyMigrationPath);
+        runSql(database, `
+IF (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey IN (N'ADMIN',N'CUSTOMER',N'AUDITOR')) <> 3 THROW 51910, 'Canonical keys mismatch.', 1;
+IF EXISTS (SELECT 1 FROM dbo.Roles WHERE RoleKey IS NOT NULL AND RoleKey NOT IN (N'ADMIN',N'CUSTOMER',N'AUDITOR')) THROW 51911, 'Unsupported role keyed.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE r.RoleKey=N'ADMIN') <> 15 THROW 51912, 'Admin permissions changed.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE r.RoleKey=N'CUSTOMER') <> 7 THROW 51913, 'Customer permissions mismatch.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE r.RoleKey=N'AUDITOR') <> 3 THROW 51914, 'Auditor permissions mismatch.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE UPPER(r.RoleName)=N'EMPLOYEE') <> 7 THROW 51915, 'Employee assignments changed.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE UPPER(r.RoleName)=N'SUPPORT') <> 1 THROW 51916, 'Custom role assignments changed.', 1;
+IF (SELECT COUNT_BIG(*) FROM dbo.Users) <> 4 OR (SELECT COUNT_BIG(*) FROM dbo.Employees) <> 1 THROW 51917, 'User or Employee rows changed.', 1;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id AND ic.key_ordinal=1 JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id WHERE s.name=N'dbo' AND t.name=N'Roles' AND i.name=N'UX_Roles_RoleKey_NonNull' AND i.is_unique=1 AND i.has_filter=1 AND c.name=N'RoleKey' AND REPLACE(REPLACE(REPLACE(UPPER(i.filter_definition),N'[',N''),N']',N''),N' ',N'') LIKE N'%ROLEKEYISNOTNULL%') THROW 51918, 'Filtered unique index mismatch.', 1;
+`);
+    });
+});
+
+for (const [name, mutation] of [
+    ["missing canonical role", `DELETE rp FROM dbo.RolePermissions rp JOIN dbo.Roles r ON r.RoleID=rp.RoleID WHERE UPPER(r.RoleName)=N'AUDITOR'; DELETE dbo.Roles WHERE UPPER(RoleName)=N'AUDITOR';`],
+    ["duplicate normalized role", `ALTER TABLE dbo.Roles DROP CONSTRAINT UQ__Roles__8A2B616099ACB423; INSERT INTO dbo.Roles(RoleName) VALUES (N' admin ');`],
+    ["missing permission", `DELETE rp FROM dbo.RolePermissions rp JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID WHERE p.PermissionName=N'ManageRoles'; DELETE dbo.Permissions WHERE PermissionName=N'ManageRoles';`],
+    ["duplicate normalized permission", `ALTER TABLE dbo.Permissions DROP CONSTRAINT UQ__Permissi__0FFDA357C9327C22; INSERT INTO dbo.Permissions(PermissionName) VALUES (N'viewaccounts');`],
+    ["unexpected permission assignment", `INSERT INTO dbo.RolePermissions(RoleID,PermissionID) SELECT r.RoleID,p.PermissionID FROM dbo.Roles r CROSS JOIN dbo.Permissions p WHERE UPPER(r.RoleName)=N'CUSTOMER' AND p.PermissionName=N'UpdateAccount';`]
+]) {
+    test(`SQL Server migration aborts safely for ${name}`, { skip: integrationSkip }, async () => {
+        await withDisposableDatabase(async (database) => expectMigrationFailure(database, mutation));
+    });
+}
+
+test("SQL Server migration refuses a conflicting pre-existing RoleKey without overwriting it", { skip: integrationSkip }, async () => {
+    await withDisposableDatabase(async (database) => {
+        runSql(database, `ALTER TABLE dbo.Roles ADD RoleKey nvarchar(20) NULL; UPDATE dbo.Roles SET RoleKey=N'UNSUPPORTED' WHERE UPPER(RoleName)=N'ADMIN';`);
+        const beforeAssignments = snapshot(database);
+        let failed = false;
+        try { runFile(database, roleKeyMigrationPath); } catch { failed = true; }
+        assert.equal(failed, true);
+        runSql(database, `IF (SELECT RoleKey FROM dbo.Roles WHERE UPPER(RoleName)=N'ADMIN') <> N'UNSUPPORTED' THROW 51930, 'Conflicting key was changed.', 1; IF EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'UX_Roles_RoleKey_NonNull') THROW 51931, 'Index unexpectedly created.', 1;`);
+        assert.equal(snapshot(database), beforeAssignments);
+    });
+});
+
+test("SQL Server failure after DDL rolls back column, index, and permission changes", { skip: integrationSkip }, async () => {
+    await withDisposableDatabase(async (database) => {
+        runSql(database, `CREATE TRIGGER dbo.TestAbortRoleKeyWrite ON dbo.RolePermissions AFTER INSERT, DELETE AS BEGIN; THROW 51940, 'Test-only forced rollback.', 1; END;`);
+        const before = snapshot(database);
+        let failed = false;
+        try { runFile(database, roleKeyMigrationPath); } catch { failed = true; }
+        assert.equal(failed, true);
+        runSql(database, rollbackAssertions);
+        assert.equal(snapshot(database), before);
+    });
+});
