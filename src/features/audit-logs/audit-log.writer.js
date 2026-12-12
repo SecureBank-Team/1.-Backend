@@ -1,3 +1,4 @@
+
 const prisma = require("../../../config/prisma");
 const { getAuditContext } = require("../../utils/request-context");
 
@@ -8,6 +9,10 @@ const AUDIT_ACTIONS = Object.freeze({
     LOGIN_FAILED: "LOGIN_FAILED",
     LOGIN_LOCKED: "LOGIN_LOCKED",
     LOGOUT: "LOGOUT",
+    PASSWORD_CHANGED: "PASSWORD_CHANGED",
+    PASSWORD_CHANGE_FAILED: "PASSWORD_CHANGE_FAILED",
+    PASSWORD_RESET_REQUESTED: "PASSWORD_RESET_REQUESTED",
+    PASSWORD_RESET_COMPLETED: "PASSWORD_RESET_COMPLETED",
     USER_CREATED: "USER_CREATED",
     USER_UPDATED: "USER_UPDATED",
     USER_DELETED: "USER_DELETED",
