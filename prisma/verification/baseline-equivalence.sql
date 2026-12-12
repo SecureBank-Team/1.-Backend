@@ -9,7 +9,7 @@
 */
 SET NOCOUNT ON;
 
-IF DB_NAME() <> N'SecureBankDB_MigrationTest'
+IF CONVERT(varbinary(256),DB_NAME()) <> CONVERT(varbinary(256),N'SecureBankDB_MigrationTest')
     THROW 51220, 'Baseline equivalence is restricted to SecureBankDB_MigrationTest.', 1;
 IF DATABASEPROPERTYEX(DB_NAME(),N'Collation') IS NULL
     THROW 51221, 'Database collation metadata is unavailable; equivalence cannot be established.', 1;
@@ -185,6 +185,7 @@ WHERE e.TableName IS NULL OR a.TableName IS NULL;
         dc.name DefaultName,dc.definition DefaultExpression,c.default_object_id DefaultObjectId,c.is_computed IsComputed,c.is_sparse IsSparse,c.is_rowguidcol IsRowGuid,
         c.generated_always_type GeneratedAlwaysType,c.is_hidden IsHidden,c.is_filestream IsFileStream,c.is_ansi_padded IsAnsiPadded,
         ty.is_user_defined IsUserDefined,c.is_masked IsMasked,c.encryption_type EncryptionType,
+        c.rule_object_id RuleObjectId,c.is_column_set IsColumnSet,c.xml_collection_id XmlCollectionId,
         c.collation_name ColumnCollation,ty.name SystemTypeName
  FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN sys.columns c ON c.object_id=t.object_id
  JOIN sys.types ty ON ty.user_type_id=c.user_type_id LEFT JOIN sys.identity_columns ic ON ic.object_id=c.object_id AND ic.column_id=c.column_id
@@ -197,7 +198,7 @@ SELECT N'COLUMN',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.Column
  CASE WHEN a.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(a.TypeName,N'|len=',a.MaxLength,N'|p=',a.PrecisionValue,N'|s=',a.ScaleValue,N'|null=',a.IsNullable,N'|identity=',a.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),a.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),a.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(a.DefaultExpression,N'<none>')) END
 FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND a.ColumnName=e.ColumnName
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
- a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR a.IsAnsiPadded<>1 OR a.IsUserDefined=1 OR a.IsMasked=1 OR a.EncryptionType IS NOT NULL OR a.IdentityNotForReplication=1 OR
+ a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR a.IsAnsiPadded<>1 OR a.IsUserDefined=1 OR a.IsMasked=1 OR a.EncryptionType IS NOT NULL OR a.IdentityNotForReplication=1 OR a.RuleObjectId<>0 OR a.IsColumnSet=1 OR a.XmlCollectionId<>0 OR
  (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
  (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
  (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR

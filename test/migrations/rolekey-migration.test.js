@@ -116,7 +116,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
-    assert.match(baselineEquivalence, /DB_NAME\(\)\s*<>\s*N'SecureBankDB_MigrationTest'/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/);
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
@@ -125,6 +125,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /IsUserDefined=1/);
     assert.match(baselineEquivalence, /IsMasked=1/);
     assert.match(baselineEquivalence, /EncryptionType IS NOT NULL/);
+    assert.match(baselineEquivalence, /RuleObjectId<>0/);
+    assert.match(baselineEquivalence, /IsColumnSet=1/);
+    assert.match(baselineEquivalence, /XmlCollectionId<>0/);
     assert.match(baselineEquivalence, /KeyDirections/);
     assert.match(baselineEquivalence, /a\.IncludeColumns/);
     assert.match(baselineEquivalence, /a\.FilterDefinition IS NOT NULL/);
