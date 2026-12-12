@@ -2,6 +2,7 @@ const accountsRepository = require("./accounts.repository");
 const crypto = require("crypto");
 const { assertAccess } = require("../roles/authorization.guard");
 const { isAdmin, isAuditor } = require("../roles/authorization.policy");
+const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 
 const createError = (message, statusCode = 400) => {
     const error = new Error(message);
@@ -85,11 +86,21 @@ const createAccount = async (principal, targetUserId, accountTypeId) => {
     const accountType = await accountsRepository.findAccountTypeById(typeId);
     if (!accountType || !accountType.IsActive) throw createError("Invalid or inactive account type", 400);
     try {
-        return await accountsRepository.createAccount({
+        const createdAccount = await accountsRepository.createAccount({
             UserID: ownerId,
             AccountTypeID: typeId,
             AccountNumber: await generateAccountNumber()
         });
+
+        await writeAuditLogSafely({
+            userId: principal.UserID,
+            actionType: AUDIT_ACTIONS.ACCOUNT_CREATED,
+            tableName: "Accounts",
+            recordId: createdAccount.AccountID,
+            details: `Created account ${createdAccount.AccountNumber} for user ${ownerId}`
+        });
+
+        return createdAccount;
     } catch (error) {
         if (error.code === "P2002") throw createError("Account number already exists", 409);
         throw error;
@@ -111,6 +122,15 @@ const updateAccount = async (accountId, data, principal) => {
     if (!type || !type.IsActive) throw createError("Invalid or inactive account type", 400);
     const updated = await accountsRepository.updateAccount(id, { AccountTypeID: typeId });
     if (!updated) throw createError("Account could not be updated", 409);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_UPDATED,
+        tableName: "Accounts",
+        recordId: id,
+        details: `AccountTypeID ${existing.AccountTypeID} -> ${typeId}`
+    });
+
     return updated;
 };
 
@@ -127,6 +147,15 @@ const deleteAccount = async (accountId, principal) => {
     if (account.AccountStatus === "Closed") throw createError("Account is already closed", 409);
     const result = await accountsRepository.deleteAccount(id);
     if (!result) throw createError("Account could not be closed", 409);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_CLOSED,
+        tableName: "Accounts",
+        recordId: id,
+        details: `Account ${account.AccountNumber} closed`
+    });
+
     return result;
 };
 
@@ -138,6 +167,15 @@ const freezeAccount = async (accountId, principal) => {
     if (account.AccountStatus === "Closed") throw createError("Closed account cannot be frozen", 409);
     const result = await accountsRepository.freezeAccount(id);
     if (!result) throw createError("Account could not be frozen", 409);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_FROZEN,
+        tableName: "Accounts",
+        recordId: id,
+        details: `Account ${account.AccountNumber} frozen`
+    });
+
     return result;
 };
 
@@ -149,6 +187,15 @@ const unfreezeAccount = async (accountId, principal) => {
     if (account.AccountStatus === "Closed") throw createError("Closed account cannot be unfrozen", 409);
     const result = await accountsRepository.unfreezeAccount(id);
     if (!result) throw createError("Account could not be unfrozen", 409);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_UNFROZEN,
+        tableName: "Accounts",
+        recordId: id,
+        details: `Account ${account.AccountNumber} unfrozen`
+    });
+
     return result;
 };
 
