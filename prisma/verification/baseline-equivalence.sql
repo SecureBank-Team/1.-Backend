@@ -168,6 +168,7 @@ INSERT INTO @ExpectedChecks VALUES
 (N'CK_Transactions_Type',N'Transactions',N'([TransactionType]=N''Transfer'' OR [TransactionType]=N''Withdrawal'' OR [TransactionType]=N''Deposit'')');
 
 DECLARE @Mismatches TABLE (Category nvarchar(40), ObjectName nvarchar(300), Expected nvarchar(1000), Actual nvarchar(1000));
+DECLARE @DiagnosticMode bit=1;
 
 /* Expression normalization removes only surrounding whitespace and redundant outer parentheses. */
 DECLARE @ExpressionPairs TABLE (
@@ -287,6 +288,8 @@ SELECT N'COLUMN',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.Column
  CASE WHEN e.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(e.TypeName,N'|len=',e.MaxLength,N'|p=',e.PrecisionValue,N'|s=',e.ScaleValue,N'|null=',e.IsNullable,N'|identity=',e.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),e.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),e.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(e.DefaultExpression,N'<none>')) END,
  CASE WHEN a.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(a.TypeName,N'|len=',a.MaxLength,N'|p=',a.PrecisionValue,N'|s=',a.ScaleValue,N'|null=',a.IsNullable,N'|identity=',a.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),a.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),a.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(a.DefaultExpression,N'<none>')) END
 FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND a.ColumnName COLLATE DATABASE_DEFAULT=e.ColumnName COLLATE DATABASE_DEFAULT
+LEFT JOIN @ExpressionPairs ep ON ep.ExpressionKind COLLATE DATABASE_DEFAULT=N'DEFAULT' COLLATE DATABASE_DEFAULT AND
+     ep.ObjectKey COLLATE DATABASE_DEFAULT=CONCAT(e.TableName,N'.',e.ColumnName) COLLATE DATABASE_DEFAULT
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABASE_DEFAULT<>e.TypeName COLLATE DATABASE_DEFAULT OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
  a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR
  a.IsAnsiPadded<>CASE WHEN a.SystemTypeName COLLATE DATABASE_DEFAULT IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant') THEN 1 ELSE 0 END OR
@@ -294,9 +297,8 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABAS
  (a.SystemTypeName COLLATE DATABASE_DEFAULT IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
  (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
  (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR
- (e.DefaultExpression IS NOT NULL AND (a.DefaultExpression IS NULL OR EXISTS(
-   SELECT 1 FROM @ExpressionPairs x WHERE x.ExpressionKind=N'DEFAULT' AND x.ObjectKey COLLATE DATABASE_DEFAULT=CONCAT(e.TableName,N'.',e.ColumnName) COLLATE DATABASE_DEFAULT AND
-   (x.NormalizedActual IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected)))));
+ (e.DefaultExpression IS NOT NULL AND (a.DefaultExpression IS NULL OR ep.PairId IS NULL OR ep.NormalizedExpected IS NULL OR ep.NormalizedActual IS NULL OR
+   CONVERT(varbinary(max),ep.NormalizedActual)<>CONVERT(varbinary(max),ep.NormalizedExpected)));
 
 /* Named indexes match by exact name; generated PK/UQ names match by full structure. */
 ;WITH ActualIndexes AS (
@@ -310,7 +312,19 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABAS
  WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0
 )
 INSERT INTO @Mismatches
-SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),N'<exact name and baseline structure>',
+SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),
+       CASE WHEN a.IndexName IS NULL THEN N'<missing structural match>'
+            WHEN (SELECT COUNT_BIG(*) FROM ActualIndexes x WHERE x.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
+                  (CONVERT(varbinary(256),x.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
+                   ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+                    x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
+                    x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))>1 THEN N'<duplicate actual candidates>'
+            WHEN (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
+                  (CONVERT(varbinary(256),y.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
+                   ((y.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR y.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+                    y.IsPrimaryKey=a.IsPrimaryKey AND y.IsUniqueConstraint=a.IsUniqueConstraint AND y.IsUnique=a.IsUnique AND
+                    y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT)))>1 THEN N'<ambiguous expected candidates>'
+            ELSE N'<structural property difference>' END,
        CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
 FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
       (CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
@@ -325,7 +339,12 @@ WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.
        (CONVERT(varbinary(256),x.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
         ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
          x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
-         x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))<>1
+         x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))<>1 OR
+      (a.IndexName IS NOT NULL AND (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
+       (CONVERT(varbinary(256),y.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
+        ((y.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR y.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+         y.IsPrimaryKey=a.IsPrimaryKey AND y.IsUniqueConstraint=a.IsUniqueConstraint AND y.IsUnique=a.IsUnique AND
+         y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT)))<>1)
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)
@@ -368,9 +387,9 @@ INSERT INTO @Mismatches
 SELECT N'CHECK',CONCAT(N'dbo.',e.TableName,N'.',e.CheckName),N'<exact name, expression, enabled and trusted>',
        CASE WHEN a.CheckName IS NULL THEN N'<missing>' ELSE CONCAT(a.TableName,N'|',a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
+LEFT JOIN @ExpressionPairs ep ON ep.ExpressionKind COLLATE DATABASE_DEFAULT=N'CHECK' COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),ep.ObjectKey)=CONVERT(varbinary(256),e.CheckName)
 WHERE a.CheckName IS NULL OR a.TableName COLLATE DATABASE_DEFAULT<>e.TableName COLLATE DATABASE_DEFAULT OR
-      EXISTS(SELECT 1 FROM @ExpressionPairs x WHERE x.ExpressionKind=N'CHECK' AND CONVERT(varbinary(256),x.ObjectKey)=CONVERT(varbinary(256),e.CheckName) AND
-             (x.NormalizedActual IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected))) OR
+      ep.PairId IS NULL OR ep.NormalizedExpected IS NULL OR ep.NormalizedActual IS NULL OR CONVERT(varbinary(max),ep.NormalizedActual)<>CONVERT(varbinary(max),ep.NormalizedExpected) OR
       (SELECT COUNT_BIG(*) FROM ActualChecks x WHERE CONVERT(varbinary(256),x.CheckName)=CONVERT(varbinary(256),e.CheckName))<>1 OR
       a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
@@ -425,6 +444,27 @@ IF EXISTS(SELECT 1 FROM @Mismatches)
 BEGIN
  SELECT N'FAIL' AS Result,COUNT_BIG(*) AS MismatchCount FROM @Mismatches;
  SELECT Category,ObjectName,Expected,Actual FROM @Mismatches ORDER BY Category,ObjectName;
+ IF @DiagnosticMode=1
+ BEGIN
+   SELECT N'EXPRESSION' AS DiagnosticCategory,x.ObjectKey AS ExpectedRawName,x.ObjectKey AS ActualRawName,
+          x.ExpectedExpression AS ExpectedRawValue,x.ActualExpression AS ActualRawValue,
+          x.NormalizedExpected AS ExpectedNormalized,x.NormalizedActual AS ActualNormalized,
+          CASE WHEN x.ActualExpression IS NULL THEN N'<missing actual expression>'
+               WHEN x.NormalizedActual IS NULL OR x.NormalizedExpected IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected) THEN N'<normalized expression difference>'
+               ELSE N'<expression matches; another property or constraint state failed>' END AS FailureReason
+   FROM @ExpressionPairs x
+   WHERE (x.NormalizedActual IS NULL OR x.NormalizedExpected IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected))
+      OR (x.ExpressionKind COLLATE DATABASE_DEFAULT=N'DEFAULT' COLLATE DATABASE_DEFAULT AND EXISTS(SELECT 1 FROM @Mismatches m WHERE m.Category=N'COLUMN' AND m.ObjectName COLLATE DATABASE_DEFAULT=x.ObjectKey COLLATE DATABASE_DEFAULT))
+      OR (x.ExpressionKind COLLATE DATABASE_DEFAULT=N'CHECK' COLLATE DATABASE_DEFAULT AND EXISTS(SELECT 1 FROM @Mismatches m JOIN @ExpectedChecks e ON CONVERT(varbinary(256),e.CheckName)=CONVERT(varbinary(256),x.ObjectKey) WHERE m.Category=N'CHECK' AND m.ObjectName COLLATE DATABASE_DEFAULT=CONCAT(N'dbo.',e.TableName,N'.',e.CheckName) COLLATE DATABASE_DEFAULT))
+   UNION ALL
+   SELECT m.Category,m.ObjectName,m.ObjectName,m.Expected,m.Actual,NULL,NULL,
+          CASE WHEN m.Expected LIKE N'<missing%' OR m.Actual=N'<missing>' THEN N'<missing matching object>'
+               WHEN m.Expected LIKE N'<duplicate%' OR m.Expected LIKE N'<ambiguous%' THEN N'<duplicate or ambiguous matching>'
+               WHEN m.Expected LIKE N'<structural%' THEN N'<structural difference>'
+               WHEN m.Expected LIKE N'<no unexpected%' THEN N'<unexpected actual object>'
+               ELSE N'<property or enforcement-state difference>' END
+   FROM @Mismatches m WHERE m.Category<>N'INDEX' OR m.Expected LIKE N'<missing%' OR m.Expected LIKE N'<duplicate%' OR m.Expected LIKE N'<ambiguous%' OR m.Expected LIKE N'<structural%';
+ END;
 END
 ELSE
  SELECT N'PASS' AS Result,CONVERT(bigint,0) AS MismatchCount,
