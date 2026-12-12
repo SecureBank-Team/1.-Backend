@@ -1,10 +1,16 @@
 
-const prisma = require("../../../config/prisma");
-const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
-const crypto = require("crypto");
+const defaultPrisma = require("../../../config/prisma");
+const defaultBcrypt = require("bcrypt");
+const defaultJwt = require("jsonwebtoken");
+const defaultCrypto = require("crypto");
+const defaultAuthRepository = require("./auth.repository");
 
-const authRepository = require("./auth.repository");
+const createAuthService = (dependencies = {}) => {
+const prisma = dependencies.prisma || defaultPrisma;
+const bcrypt = dependencies.bcrypt || defaultBcrypt;
+const jwt = dependencies.jwt || defaultJwt;
+const crypto = dependencies.crypto || defaultCrypto;
+const authRepository = dependencies.authRepository || defaultAuthRepository;
 
 // =====================================
 // Configuration
@@ -568,9 +574,15 @@ const logout = async (refreshToken) => {
 // =====================================
 // Export Services
 // =====================================
-module.exports = {
+return {
     register,
     login,
     refreshAccessToken,
     logout
+};
+};
+
+module.exports = {
+    ...createAuthService(),
+    createAuthService
 };
