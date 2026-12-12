@@ -2,6 +2,7 @@
 const accountTypesRepository = require("./account-types.repository");
 const { assertAccess } = require("../roles/authorization.guard");
 const { isAdmin } = require("../roles/authorization.policy");
+const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 
 // =====================================
 // Custom Error
@@ -152,8 +153,10 @@ const createAccountType = async (data, principal) => {
         throw createError("Account Type already exists", 409);
     }
 
+    let created;
+
     try {
-        return await accountTypesRepository.createAccountType(
+        created = await accountTypesRepository.createAccountType(
             validatedData
         );
     } catch (error) {
@@ -163,6 +166,16 @@ const createAccountType = async (data, principal) => {
 
         throw error;
     }
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_TYPE_CREATED,
+        tableName: "AccountTypes",
+        recordId: created?.AccountTypeID,
+        details: `Created account type ${validatedData.TypeName}`
+    });
+
+    return created;
 };
 
 // =====================================
@@ -195,8 +208,10 @@ const updateAccountType = async (accountTypeId, data, principal) => {
         }
     }
 
+    let updated;
+
     try {
-        return await accountTypesRepository.updateAccountType(
+        updated = await accountTypesRepository.updateAccountType(
             id,
             validatedData
         );
@@ -207,6 +222,17 @@ const updateAccountType = async (accountTypeId, data, principal) => {
 
         throw error;
     }
+
+    // The audit row names the fields that moved, never their values.
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_TYPE_UPDATED,
+        tableName: "AccountTypes",
+        recordId: id,
+        details: `Changed ${Object.keys(validatedData).sort().join(", ")}`
+    });
+
+    return updated;
 };
 
 // =====================================
@@ -227,7 +253,17 @@ const deactivateAccountType = async (accountTypeId, principal) => {
         throw createError("Account Type is already inactive", 409);
     }
 
-    return await accountTypesRepository.deactivateAccountType(id);
+    const deactivated = await accountTypesRepository.deactivateAccountType(id);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_TYPE_DEACTIVATED,
+        tableName: "AccountTypes",
+        recordId: id,
+        details: "Deactivated account type"
+    });
+
+    return deactivated;
 };
 
 // =====================================
@@ -248,7 +284,17 @@ const activateAccountType = async (accountTypeId, principal) => {
         throw createError("Account Type is already active", 409);
     }
 
-    return await accountTypesRepository.activateAccountType(id);
+    const activated = await accountTypesRepository.activateAccountType(id);
+
+    await writeAuditLogSafely({
+        userId: principal.UserID,
+        actionType: AUDIT_ACTIONS.ACCOUNT_TYPE_ACTIVATED,
+        tableName: "AccountTypes",
+        recordId: id,
+        details: "Activated account type"
+    });
+
+    return activated;
 };
 
 module.exports = {
