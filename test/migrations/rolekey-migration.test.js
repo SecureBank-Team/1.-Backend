@@ -62,6 +62,30 @@ function normalizeOuterSqlExpression(value) {
     return expression;
 }
 
+function matchManifestIndex(expected, actualIndexes, allExpected = [expected]) {
+    const generated = (entry) => /^(?:PK|UQ)__/.test(entry.name);
+    const coreMatches = (actual, entry) => actual.table === entry.table
+        && actual.unique === entry.unique
+        && actual.type === entry.type
+        && actual.isPrimaryKey === entry.isPrimaryKey
+        && actual.isUniqueConstraint === entry.isUniqueConstraint
+        && JSON.stringify(actual.keys) === JSON.stringify(entry.keys)
+        && JSON.stringify(actual.directions) === JSON.stringify(entry.directions)
+        && JSON.stringify(actual.includes) === JSON.stringify(entry.includes)
+        && actual.filter === entry.filter
+        && actual.disabled === entry.disabled
+        && actual.hypothetical === entry.hypothetical;
+    const candidateFor = (entry, actual) => actual.table === entry.table
+        && (actual.name === entry.name || (generated(entry) && coreMatches(actual, entry)));
+    const candidates = actualIndexes.filter((actual) => candidateFor(expected, actual));
+    const consumers = candidates.filter((actual) => allExpected.filter((entry) => candidateFor(entry, actual)).length === 1);
+    if (candidates.length > 1) return { status: "duplicate", candidates };
+    if (candidates.length === 0) return { status: "missing", candidates };
+    if (consumers.length !== candidates.length) return { status: "ambiguous", candidates };
+    if (!coreMatches(candidates[0])) return { status: "structural-difference", candidates };
+    return { status: "match", candidates };
+}
+
 const expectedCheckNames = [
     "CK_Accounts_Balance",
     "CK_Accounts_Status",
@@ -401,6 +425,28 @@ test("expression normalization strips only balanced redundant outer parentheses"
     assert.notEqual(expected, normalizeOuterSqlExpression("([Amount] > 0) AND ([Amount] < 10)"));
     assert.notEqual(normalizeOuterSqlExpression("(N'EGP')"), normalizeOuterSqlExpression("(N'USD')"));
     assert.notEqual(normalizeOuterSqlExpression("([Amount] > (0))"), normalizeOuterSqlExpression("([Amount] >= (0))"));
+});
+
+test("index matching uses full generated PK/UQ structure and rejects ambiguity", () => {
+    const expected = {
+        table: "Accounts", name: "PK__Accounts__baseline_name", unique: true, type: "CLUSTERED",
+        keys: ["AccountID"], directions: ["ASC"], includes: [], filter: null,
+        isPrimaryKey: true, isUniqueConstraint: false, disabled: false, hypothetical: false
+    };
+    const actual = { ...expected, name: "PK__Accounts__different_hash" };
+    assert.equal(matchManifestIndex(expected, [actual]).status, "match");
+    for (const change of [
+        { keys: ["OtherID"] }, { directions: ["DESC"] }, { unique: false }, { type: "NONCLUSTERED" },
+        { isPrimaryKey: false }, { isUniqueConstraint: true }, { includes: ["CreatedAt"] },
+        { filter: "[AccountID] IS NOT NULL" }, { disabled: true }, { hypothetical: true }
+    ]) {
+        assert.equal(matchManifestIndex(expected, [{ ...actual, ...change }]).status, "missing");
+    }
+    assert.equal(matchManifestIndex(expected, [actual, { ...actual, name: "PK__Accounts__duplicate" }]).status, "duplicate");
+
+    const explicit = { ...expected, name: "IX_Accounts_Explicit" };
+    assert.equal(matchManifestIndex(explicit, [{ ...explicit, name: "IX_Accounts_Renamed" }]).status, "missing");
+    assert.equal(matchManifestIndex(explicit, [{ ...explicit, keys: ["OtherID"] }]).status, "structural-difference");
 });
 
 test("baseline equivalence detects duplicate structural candidates and unexpected indexes", () => {
