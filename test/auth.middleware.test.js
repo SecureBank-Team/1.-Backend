@@ -103,11 +103,25 @@ test("repository principal resolution selects current role permissions and detec
 
     const ambiguousRepository = createAuthRepository({
         users: fakePrisma.users,
-        roles: { findMany: async () => [{ RoleKey: "CUSTOMER" }, { RoleKey: "customer" }] }
+        roles: { findMany: async () => [{ RoleKey: "CUSTOMER" }, { RoleKey: "CUSTOMER" }] }
     });
     const denied = await invoke(t, accessToken(), ambiguousRepository.findAuthenticatedPrincipalByUserId);
     assert.equal(denied.nextCount, 0);
     assert.equal(denied.res.statusCode, 403);
+
+    const malformedRepository = createAuthRepository({
+        users: {
+            findUnique: async () => ({
+                UserID: 17, FullName: "Test User", Email: "test@example.invalid", RoleID: 991,
+                IsActive: true,
+                Roles: { RoleKey: " customer ", RolePermissions: [{ Permissions: { PermissionName: "ViewAccounts" } }] }
+            })
+        },
+        roles: { findMany: async () => [{ RoleKey: " customer " }] }
+    });
+    const malformed = await invoke(t, accessToken(), malformedRepository.findAuthenticatedPrincipalByUserId);
+    assert.equal(malformed.nextCount, 0);
+    assert.equal(malformed.res.statusCode, 403);
 });
 
 test("ignores forged JWT role and permission claims", async (t) => {

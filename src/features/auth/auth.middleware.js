@@ -10,7 +10,6 @@ const isValidPrincipal = (principal) => {
     if (!principal || typeof principal !== "object" || principal.IsActive !== true) return false;
     if (!Number.isSafeInteger(principal.UserID) || principal.UserID <= 0) return false;
     if (typeof principal.RoleKey !== "string" ||
-        principal.RoleKey !== principal.RoleKey.trim() ||
         !CANONICAL_ROLE_KEYS.has(principal.RoleKey)) return false;
     if (principal.matchingRoleCount !== 1) return false;
     return Array.isArray(principal.permissions) &&

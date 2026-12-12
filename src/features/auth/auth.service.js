@@ -39,7 +39,6 @@ const hasSupportedPrincipal = (principal) => Boolean(
     Number.isSafeInteger(principal.UserID) &&
     principal.UserID > 0 &&
     typeof principal.RoleKey === "string" &&
-    principal.RoleKey === principal.RoleKey.trim() &&
     SUPPORTED_ROLE_KEYS.has(principal.RoleKey) &&
     principal.matchingRoleCount === 1 &&
     Array.isArray(principal.permissions) &&

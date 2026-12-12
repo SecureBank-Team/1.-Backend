@@ -156,6 +156,7 @@ test("login refuses to issue tokens for unsupported or ambiguous current roles",
     setSecrets();
     for (const currentPrincipal of [
         { ...user, RoleKey: "EMPLOYEE", permissions: [], matchingRoleCount: 1, IsActive: true },
+        { ...user, RoleKey: " customer ", permissions: ["ViewAccounts"], matchingRoleCount: 1, IsActive: true },
         { ...user, RoleKey: "CUSTOMER", permissions: [], matchingRoleCount: 2, IsActive: true },
         { ...user, RoleKey: "CUSTOMER", permissions: [], matchingRoleCount: 1, IsActive: "true" },
         null

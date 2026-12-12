@@ -70,17 +70,14 @@ const findAuthenticatedPrincipalByUserId = async (userId) => {
 
     if (!user) return null;
 
-    // Detect duplicate normalized canonical keys rather than selecting one.
+    // Detect duplicate exact canonical keys rather than selecting one. RoleKey
+    // values are never normalized as part of authorization principal resolution.
     const roles = await prisma.roles.findMany({
         select: { RoleKey: true }
     });
     const roleKey = user.Roles?.RoleKey;
-    const normalizedKey = typeof roleKey === "string"
-        ? roleKey.trim().toUpperCase()
-        : null;
-    const matchingRoleCount = normalizedKey
-        ? roles.filter((role) => typeof role.RoleKey === "string" &&
-            role.RoleKey.trim().toUpperCase() === normalizedKey).length
+    const matchingRoleCount = typeof roleKey === "string"
+        ? roles.filter((role) => role.RoleKey === roleKey).length
         : 0;
 
     return {
