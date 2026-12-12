@@ -54,7 +54,23 @@ test("baseline carries all verified SQL Server key, unique, default, and FK name
         "UQ__Permissi__0FFDA357C9327C22", "UQ__Roles__8A2B616099ACB423",
         "UQ__Users__A9D10534DB5DB19E", "UQ_RolePermissions",
         "IX_Transactions_ReferenceNumber", "RefreshTokens_TokenHash_key",
-        "RefreshTokens_UserID_idx", "FK_Users_Roles", "FK_Employees_Users"
+        "RefreshTokens_UserID_idx",
+        "DF__Accounts__Balanc__6B24EA82", "DF__Accounts__Curren__6C190EBB",
+        "DF__Accounts__Accoun__6D0D32F4", "DF__Accounts__Create__6E01572D",
+        "DF__AccountTy__IsAct__6EF57B66", "DF__AuditLogs__Creat__6FE99F9F",
+        "DF__Beneficia__Creat__70DDC3D8", "DF__Employees__HireD__71D1E811",
+        "DF__LoginAtte__Attem__72C60C4A", "DF__Notificat__IsRea__73BA3083",
+        "DF__Notificat__Creat__74AE54BC", "DF__Permissio__Creat__75A278F5",
+        "RefreshTokens_CreatedAt_df", "DF__Transacti__Creat__778AC167",
+        "DF__Transacti__Trans__787EE5A0", "DF__Transacti__Creat__797309D9",
+        "DF__Transacti__Refer__7A672E12", "DF__Users__IsActive__7B5B524B",
+        "DF__Users__CreatedAt__7C4F7684",
+        "FK_Accounts_AccountTypes", "FK_Accounts_Users", "FK_AuditLogs_Users",
+        "FK_Beneficiaries_Users", "FK_Employees_Users", "FK_LoginAttempts_Users",
+        "FK_Notifications_Users", "FK_RolePermissions_Permissions",
+        "FK_RolePermissions_Roles", "FK_Ledger_Accounts", "FK_Ledger_Transactions",
+        "FK_Transactions_FromAccount", "FK_Transactions_ToAccount", "FK_Users_Roles",
+        "RefreshTokens_UserID_fkey"
     ];
     for (const name of requiredNames) assert.ok(baseline.includes(name), `baseline missing ${name}`);
     assert.match(baseline, /CREATE TABLE \[dbo\]\.\[Roles\]/);
@@ -199,7 +215,10 @@ function snapshot(database) {
 JSON_QUERY((SELECT RoleID, RoleName FROM dbo.Roles ORDER BY RoleID FOR JSON PATH)) AS roles,
 JSON_QUERY((SELECT UserID, RoleID FROM dbo.Users ORDER BY UserID FOR JSON PATH)) AS users,
 JSON_QUERY((SELECT EmployeeID, UserID FROM dbo.Employees ORDER BY EmployeeID FOR JSON PATH)) AS employees,
-JSON_QUERY((SELECT r.RoleName, p.PermissionName FROM dbo.Roles r JOIN dbo.RolePermissions rp ON rp.RoleID=r.RoleID JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID ORDER BY r.RoleName,p.PermissionName FOR JSON PATH)) AS assignments
+JSON_QUERY((SELECT r.RoleName, p.PermissionName FROM dbo.Roles r JOIN dbo.RolePermissions rp ON rp.RoleID=r.RoleID JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID ORDER BY r.RoleName,p.PermissionName FOR JSON PATH)) AS assignments,
+JSON_QUERY((SELECT p.PermissionName FROM dbo.Roles r JOIN dbo.RolePermissions rp ON rp.RoleID=r.RoleID JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID WHERE UPPER(r.RoleName)=N'ADMIN' ORDER BY p.PermissionName FOR JSON PATH)) AS adminAssignments,
+JSON_QUERY((SELECT r.RoleID, p.PermissionName FROM dbo.Roles r JOIN dbo.RolePermissions rp ON rp.RoleID=r.RoleID JOIN dbo.Permissions p ON p.PermissionID=rp.PermissionID WHERE UPPER(r.RoleName) NOT IN (N'ADMIN',N'CUSTOMER',N'AUDITOR') ORDER BY r.RoleID,p.PermissionName FOR JSON PATH)) AS unmanagedAssignments,
+JSON_QUERY((SELECT fk.name AS ForeignKeyName, OBJECT_SCHEMA_NAME(fk.parent_object_id) AS SourceSchema, OBJECT_NAME(fk.parent_object_id) AS SourceTable, sc.name AS SourceColumn, OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS TargetSchema, OBJECT_NAME(fk.referenced_object_id) AS TargetTable, tc.name AS TargetColumn, fk.delete_referential_action_desc AS DeleteAction, fk.update_referential_action_desc AS UpdateAction, fk.is_disabled AS IsDisabled, fk.is_not_trusted AS IsNotTrusted FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id JOIN sys.columns sc ON sc.object_id=fkc.parent_object_id AND sc.column_id=fkc.parent_column_id JOIN sys.columns tc ON tc.object_id=fkc.referenced_object_id AND tc.column_id=fkc.referenced_column_id ORDER BY fk.name FOR JSON PATH)) AS foreignKeys
 FOR JSON PATH, WITHOUT_ARRAY_WRAPPER;`);
 }
 
@@ -254,7 +273,12 @@ IF EXISTS (SELECT name FROM (VALUES
 
 test("SQL Server migration succeeds and preserves approved and unmanaged role state", { skip: integrationSkip }, async () => {
     await withDisposableDatabase(async (database) => {
+        const before = JSON.parse(snapshot(database));
         runFile(database, roleKeyMigrationPath);
+        const after = JSON.parse(snapshot(database));
+        for (const field of ["roles", "users", "employees", "adminAssignments", "unmanagedAssignments", "foreignKeys"]) {
+            assert.deepEqual(after[field], before[field], `${field} must remain byte-for-byte equivalent`);
+        }
         runSql(database, `
 IF (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey IN (N'ADMIN',N'CUSTOMER',N'AUDITOR')) <> 3 THROW 51910, 'Canonical keys mismatch.', 1;
 IF EXISTS (SELECT 1 FROM dbo.Roles WHERE RoleKey IS NOT NULL AND RoleKey NOT IN (N'ADMIN',N'CUSTOMER',N'AUDITOR')) THROW 51911, 'Unsupported role keyed.', 1;

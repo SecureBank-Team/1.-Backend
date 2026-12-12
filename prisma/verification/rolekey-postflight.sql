@@ -74,6 +74,8 @@ JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
 ORDER BY r.RoleName, p.PermissionName;
 
 SELECT COUNT_BIG(*) AS EmployeeRecordCount FROM dbo.Employees;
+SELECT UserID, RoleID FROM dbo.Users ORDER BY UserID;
+SELECT EmployeeID, UserID FROM dbo.Employees ORDER BY EmployeeID;
 SELECT s.name AS SchemaName, t.name AS TableName,
        SUM(ps.row_count) AS ApproximateRowCount
 FROM sys.tables AS t JOIN sys.schemas AS s ON s.schema_id = t.schema_id

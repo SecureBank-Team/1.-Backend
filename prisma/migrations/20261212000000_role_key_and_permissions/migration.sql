@@ -162,6 +162,36 @@ BEGIN TRY
     JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
     WHERE UPPER(LTRIM(RTRIM(r.RoleName))) NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR');
 
+    DECLARE @ForeignKeysBefore TABLE (
+        ForeignKeyName SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        SourceSchema SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        SourceTable SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        SourceColumn SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        TargetSchema SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        TargetTable SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        TargetColumn SYSNAME COLLATE DATABASE_DEFAULT NOT NULL,
+        DeleteAction NVARCHAR(60) COLLATE DATABASE_DEFAULT NOT NULL,
+        UpdateAction NVARCHAR(60) COLLATE DATABASE_DEFAULT NOT NULL,
+        IsDisabled BIT NOT NULL,
+        IsNotTrusted BIT NOT NULL,
+        PRIMARY KEY (ForeignKeyName, SourceColumn)
+    );
+    INSERT INTO @ForeignKeysBefore
+        (ForeignKeyName, SourceSchema, SourceTable, SourceColumn, TargetSchema,
+         TargetTable, TargetColumn, DeleteAction, UpdateAction, IsDisabled, IsNotTrusted)
+    SELECT fk.name, sourceSchema.name, sourceTable.name, sourceColumn.name,
+           targetSchema.name, targetTable.name, targetColumn.name,
+           fk.delete_referential_action_desc, fk.update_referential_action_desc,
+           fk.is_disabled, fk.is_not_trusted
+    FROM sys.foreign_keys AS fk
+    JOIN sys.foreign_key_columns AS fkc ON fkc.constraint_object_id = fk.object_id
+    JOIN sys.tables AS sourceTable ON sourceTable.object_id = fkc.parent_object_id
+    JOIN sys.schemas AS sourceSchema ON sourceSchema.schema_id = sourceTable.schema_id
+    JOIN sys.columns AS sourceColumn ON sourceColumn.object_id = fkc.parent_object_id AND sourceColumn.column_id = fkc.parent_column_id
+    JOIN sys.tables AS targetTable ON targetTable.object_id = fkc.referenced_object_id
+    JOIN sys.schemas AS targetSchema ON targetSchema.schema_id = targetTable.schema_id
+    JOIN sys.columns AS targetColumn ON targetColumn.object_id = fkc.referenced_object_id AND targetColumn.column_id = fkc.referenced_column_id;
+
     DECLARE @CustomerTarget TABLE (PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
     INSERT INTO @CustomerTarget (PermissionName)
     VALUES (N'ViewAccounts'), (N'CreateAccount'), (N'MakeDeposit'),
@@ -330,6 +360,43 @@ BEGIN TRY
         EXCEPT SELECT EmployeeID, UserID FROM @EmployeesBefore
     )
         THROW 51017, 'Employee rows or user relationships changed unexpectedly.', 1;
+
+    IF EXISTS (
+        SELECT ForeignKeyName, SourceSchema, SourceTable, SourceColumn, TargetSchema,
+               TargetTable, TargetColumn, DeleteAction, UpdateAction, IsDisabled, IsNotTrusted
+        FROM @ForeignKeysBefore
+        EXCEPT
+        SELECT fk.name, sourceSchema.name, sourceTable.name, sourceColumn.name,
+               targetSchema.name, targetTable.name, targetColumn.name,
+               fk.delete_referential_action_desc, fk.update_referential_action_desc,
+               fk.is_disabled, fk.is_not_trusted
+        FROM sys.foreign_keys AS fk
+        JOIN sys.foreign_key_columns AS fkc ON fkc.constraint_object_id = fk.object_id
+        JOIN sys.tables AS sourceTable ON sourceTable.object_id = fkc.parent_object_id
+        JOIN sys.schemas AS sourceSchema ON sourceSchema.schema_id = sourceTable.schema_id
+        JOIN sys.columns AS sourceColumn ON sourceColumn.object_id = fkc.parent_object_id AND sourceColumn.column_id = fkc.parent_column_id
+        JOIN sys.tables AS targetTable ON targetTable.object_id = fkc.referenced_object_id
+        JOIN sys.schemas AS targetSchema ON targetSchema.schema_id = targetTable.schema_id
+        JOIN sys.columns AS targetColumn ON targetColumn.object_id = fkc.referenced_object_id AND targetColumn.column_id = fkc.referenced_column_id
+    ) OR EXISTS (
+        SELECT fk.name, sourceSchema.name, sourceTable.name, sourceColumn.name,
+               targetSchema.name, targetTable.name, targetColumn.name,
+               fk.delete_referential_action_desc, fk.update_referential_action_desc,
+               fk.is_disabled, fk.is_not_trusted
+        FROM sys.foreign_keys AS fk
+        JOIN sys.foreign_key_columns AS fkc ON fkc.constraint_object_id = fk.object_id
+        JOIN sys.tables AS sourceTable ON sourceTable.object_id = fkc.parent_object_id
+        JOIN sys.schemas AS sourceSchema ON sourceSchema.schema_id = sourceTable.schema_id
+        JOIN sys.columns AS sourceColumn ON sourceColumn.object_id = fkc.parent_object_id AND sourceColumn.column_id = fkc.parent_column_id
+        JOIN sys.tables AS targetTable ON targetTable.object_id = fkc.referenced_object_id
+        JOIN sys.schemas AS targetSchema ON targetSchema.schema_id = targetTable.schema_id
+        JOIN sys.columns AS targetColumn ON targetColumn.object_id = fkc.referenced_object_id AND targetColumn.column_id = fkc.referenced_column_id
+        EXCEPT
+        SELECT ForeignKeyName, SourceSchema, SourceTable, SourceColumn, TargetSchema,
+               TargetTable, TargetColumn, DeleteAction, UpdateAction, IsDisabled, IsNotTrusted
+        FROM @ForeignKeysBefore
+    )
+        THROW 51020, 'Foreign-key relationships or trust state changed unexpectedly.', 1;
 
     COMMIT TRANSACTION;
     SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
