@@ -168,6 +168,39 @@ const rotateRefreshToken = async (
 };
 
 // =====================================
+// Revoke Every Refresh Token For A User
+// =====================================
+const revokeAllRefreshTokensForUser = async (userId, client = prisma) => {
+    return await client.refreshTokens.updateMany({
+        where: {
+            UserID: Number(userId),
+            RevokedAt: null
+        },
+        data: {
+            RevokedAt: new Date()
+        }
+    });
+};
+
+// =====================================
+// Create Password Reset Token
+// =====================================
+const createPasswordResetToken = async (data) => {
+    return await prisma.passwordResetTokens.create({
+        data
+    });
+};
+
+// =====================================
+// Find Password Reset Token By Hash
+// =====================================
+const findPasswordResetTokenByHash = async (tokenHash) => {
+    return await prisma.passwordResetTokens.findUnique({
+        where: { TokenHash: tokenHash }
+    });
+};
+
+// =====================================
 // Count Failed Login Attempts
 // =====================================
 const countFailedLoginAttempts = async (email, since) => {
@@ -222,6 +255,9 @@ return {
     createRefreshToken,
     findRefreshTokenByHash,
     revokeRefreshToken,
+    revokeAllRefreshTokensForUser,
+    createPasswordResetToken,
+    findPasswordResetTokenByHash,
     rotateRefreshToken,
     countFailedLoginAttempts,
     findLatestFailedLoginAttempt,
