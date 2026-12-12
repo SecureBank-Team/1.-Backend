@@ -304,6 +304,23 @@ test("verification scripts contain read-only catalog and SELECT checks", () => {
     assert.match(postflight, /filter_definition/);
 });
 
+test("baseline equivalence normalizes catalog and manifest string comparisons", () => {
+    assert.match(
+        baselineEquivalence,
+        /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/
+    );
+    assert.match(baselineEquivalence, /a\.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.SourceTable COLLATE DATABASE_DEFAULT<>e\.SourceTable COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetTable COLLATE DATABASE_DEFAULT<>e\.TargetTable COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.ColumnMapping COLLATE DATABASE_DEFAULT<>e\.ColumnMapping COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.DeleteAction COLLATE DATABASE_DEFAULT<>e\.DeleteAction COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.UpdateAction COLLATE DATABASE_DEFAULT<>e\.UpdateAction COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
+    assert.match(baselineEquivalence, /a\.IncludeColumns,N''\) COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
+});
+
 const server = process.env.ROLEKEY_TEST_SQL_SERVER || "";
 const integrationEnabled = process.env.ROLEKEY_SQLSERVER_TESTS === "1";
 const isLocalServer = /^(?:\.|localhost|\(local\)|127(?:\.\d{1,3}){3})(?:\\[A-Za-z0-9_$-]+)?$/i.test(server);

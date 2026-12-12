@@ -232,12 +232,12 @@ FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.T
 
 /* Foreign keys: exact names, dbo endpoints, ordered mappings, actions, and enforcement state. */
 ;WITH ActualFks AS (
- SELECT fk.object_id,fk.name FkName,ss.name SourceSchema,st.name SourceTable,ts.name TargetSchema,tt.name TargetTable,
+ SELECT fk.object_id,fk.name COLLATE DATABASE_DEFAULT FkName,ss.name COLLATE DATABASE_DEFAULT SourceSchema,st.name COLLATE DATABASE_DEFAULT SourceTable,ts.name COLLATE DATABASE_DEFAULT TargetSchema,tt.name COLLATE DATABASE_DEFAULT TargetTable,
         STUFF((SELECT N','+s2.name+N'>'+t2.name FROM sys.foreign_key_columns fkc2
                JOIN sys.columns s2 ON s2.object_id=fkc2.parent_object_id AND s2.column_id=fkc2.parent_column_id
                JOIN sys.columns t2 ON t2.object_id=fkc2.referenced_object_id AND t2.column_id=fkc2.referenced_column_id
                WHERE fkc2.constraint_object_id=fk.object_id ORDER BY fkc2.constraint_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') ColumnMapping,
-        fk.delete_referential_action_desc DeleteAction,fk.update_referential_action_desc UpdateAction,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
+        fk.delete_referential_action_desc COLLATE DATABASE_DEFAULT DeleteAction,fk.update_referential_action_desc COLLATE DATABASE_DEFAULT UpdateAction,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
  FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
  JOIN sys.tables st ON st.object_id=fk.parent_object_id JOIN sys.schemas ss ON ss.schema_id=st.schema_id
  JOIN sys.tables tt ON tt.object_id=fk.referenced_object_id JOIN sys.schemas ts ON ts.schema_id=tt.schema_id
@@ -248,6 +248,7 @@ INSERT INTO @Mismatches
 SELECT N'FOREIGN KEY',CONCAT(N'dbo.',e.SourceTable,N'.',e.FkName),N'<exact name, dbo endpoints, ordered columns and trusted enabled actions>',
        CASE WHEN a.object_id IS NULL THEN N'<missing>' ELSE CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON CONVERT(varbinary(256),a.FkName)=CONVERT(varbinary(256),e.FkName)
+/* Catalog strings can use the catalog collation while manifest values use the database default. */
 WHERE a.object_id IS NULL OR a.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.SourceTable COLLATE DATABASE_DEFAULT<>e.SourceTable COLLATE DATABASE_DEFAULT OR a.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.TargetTable COLLATE DATABASE_DEFAULT<>e.TargetTable COLLATE DATABASE_DEFAULT OR a.ColumnMapping COLLATE DATABASE_DEFAULT<>e.ColumnMapping COLLATE DATABASE_DEFAULT OR a.DeleteAction COLLATE DATABASE_DEFAULT<>e.DeleteAction COLLATE DATABASE_DEFAULT OR a.UpdateAction COLLATE DATABASE_DEFAULT<>e.UpdateAction COLLATE DATABASE_DEFAULT OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
 SELECT N'FOREIGN KEY',CONCAT(a.SourceSchema,N'.',a.SourceTable,N'.',a.FkName),N'<no unexpected foreign key>',CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
