@@ -64,7 +64,8 @@ const findRoleByName = async (name) => {
 };
 
 // Find role name without case sensitivity
-const findRoleByNormalizedName = async (name) => {
+const findRolesByNormalizedName = async (name) => {
+    if (typeof name !== "string" || !name.trim()) return [];
     const roles = await prisma.roles.findMany({
         select: {
             RoleID: true,
@@ -75,10 +76,16 @@ const findRoleByNormalizedName = async (name) => {
 
     const normalizedName = name.trim().toLowerCase();
 
-    return roles.find(
+    return roles.filter(
         (role) =>
+            typeof role.RoleName === "string" &&
             role.RoleName.trim().toLowerCase() === normalizedName
-    ) || null;
+    );
+};
+
+const findRoleByNormalizedName = async (name) => {
+    const matches = await findRolesByNormalizedName(name);
+    return matches.length === 1 ? matches[0] : null;
 };
 
 const findRoleByIdWithKey = async (id) => prisma.roles.findUnique({
@@ -132,6 +139,7 @@ module.exports = {
     getAllRoles,
     findRoleById,
     findRoleByName,
+    findRolesByNormalizedName,
     findRoleByNormalizedName,
     findRoleByIdWithKey,
     roleExists,

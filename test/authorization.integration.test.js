@@ -1,0 +1,194 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { ROLE_KEYS, CUSTOMER_DEFAULT_PERMISSIONS, AUDITOR_ALLOWED_PERMISSIONS } = require("../src/features/roles/role-keys");
+const { authorizeOperation } = require("../src/features/roles/roles.middleware");
+
+const customer = { UserID: 42, roleKey: ROLE_KEYS.CUSTOMER, permissions: [...CUSTOMER_DEFAULT_PERMISSIONS] };
+const admin = { UserID: 7, roleKey: ROLE_KEYS.ADMIN, permissions: [] };
+const auditor = { UserID: 8, roleKey: ROLE_KEYS.AUDITOR, permissions: [...AUDITOR_ALLOWED_PERMISSIONS] };
+
+const withMethods = async (target, replacements, callback) => {
+    const originals = Object.fromEntries(Object.keys(replacements).map((key) => [key, target[key]]));
+    Object.assign(target, replacements);
+    try {
+        return await callback();
+    } finally {
+        Object.assign(target, originals);
+    }
+};
+
+const invokeMiddleware = (middleware, user) => {
+    const result = { status: null, body: null, next: false };
+    const res = {
+        status(code) { result.status = code; return this; },
+        json(body) { result.body = body; return this; }
+    };
+    middleware({ user }, res, () => { result.next = true; });
+    return result;
+};
+
+test("route authorization middleware allows only the policy-approved role operations", () => {
+    const checks = [
+        ["accounts:list", "list", "ViewAccounts", customer, true],
+        ["accounts:get", "read", "ViewAccounts", customer, true],
+        ["accounts:create", "create", "CreateAccount", customer, true],
+        ["transactions:transfer", "transfer", "MakeTransfer", customer, true],
+        ["beneficiaries:update", "update", "ManageBeneficiaries", customer, true],
+        ["accounts:list", "list", "ViewAccounts", auditor, true],
+        ["transactions:get", "read", "ViewTransactions", auditor, true],
+        ["audit-logs:list", "list", "ViewAuditLogs", auditor, true],
+        ["accounts:freeze", "freeze-account", "FreezeAccount", admin, true],
+        ["users:delete", "delete", "ManageUsers", admin, true],
+        ["roles:list", "read", "ManageRoles", customer, false],
+        ["accounts:freeze", "freeze-account", "FreezeAccount", customer, false],
+        ["transactions:deposit", "deposit", "MakeDeposit", auditor, false],
+        ["notifications:mark-read", "update", "ViewAccounts", auditor, false],
+        ["accounts:list", "list", "ViewAccounts", { ...customer, roleKey: "EMPLOYEE" }, false],
+        ["accounts:list", "list", "ViewAccounts", { ...customer, roleKey: undefined, RoleID: 1 }, false]
+    ];
+    for (const [operation, action, permission, principal, allowed] of checks) {
+        const result = invokeMiddleware(authorizeOperation({ operation, action, permission }), principal);
+        assert.equal(result.next, allowed, `${principal?.roleKey}:${operation}`);
+        if (!allowed) assert.equal(result.status, principal?.roleKey ? 403 : 401);
+    }
+});
+
+test("customer account service scopes collection and detail reads to the database owner filter", async () => {
+    const repository = require("../src/features/accounts/accounts.repository");
+    const service = require("../src/features/accounts/accounts.service");
+    const calls = [];
+    await withMethods(repository, {
+        getMyAccounts: async (userId) => { calls.push(["list", userId]); return []; },
+        getAccountByIdForOwner: async (accountId, userId) => {
+            calls.push(["detail", accountId, userId]);
+            return null;
+        }
+    }, async () => {
+        await service.getAllAccounts(customer);
+        await assert.rejects(service.getAccountById("123", customer), { statusCode: 404 });
+    });
+    assert.deepEqual(calls, [["list", 42], ["detail", "123", 42]]);
+});
+
+test("transaction collections use relation ownership filters and unauthorized writes never start a transaction", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const calls = [];
+    const originalFindMany = prisma.transactions.findMany;
+    const originalTransaction = prisma.$transaction;
+    prisma.transactions.findMany = async (query) => { calls.push(query); return []; };
+    let transactionCalls = 0;
+    prisma.$transaction = async (callback) => {
+        transactionCalls += 1;
+        return callback({});
+    };
+    try {
+        await service.getTransactions(customer);
+        await service.getTransactions(auditor);
+        assert.deepEqual(calls[0].where.OR, [
+            { Accounts_Transactions_FromAccountIDToAccounts: { is: { UserID: 42 } } },
+            { Accounts_Transactions_ToAccountIDToAccounts: { is: { UserID: 42 } } }
+        ]);
+        assert.deepEqual(calls[1].where, {});
+        await assert.rejects(service.deposit("11", "1", null, { ...customer, permissions: [] }), { statusCode: 403 });
+        assert.equal(transactionCalls, 0);
+    } finally {
+        prisma.transactions.findMany = originalFindMany;
+        prisma.$transaction = originalTransaction;
+    }
+});
+
+test("beneficiary reads and writes are owner-scoped while external bank account numbers remain valid", async () => {
+    const repository = require("../src/features/beneficiaries/beneficiaries.repository");
+    const service = require("../src/features/beneficiaries/beneficiaries.service");
+    const calls = [];
+    const created = { BeneficiaryID: 15n, UserID: 42, AccountNumber: "EXT-001-ABC" };
+    await withMethods(repository, {
+        findAllBeneficiaries: async (userId) => { calls.push(["list", userId]); return []; },
+        findBeneficiaryByIdForOwner: async (id, userId) => { calls.push(["get", id, userId]); return null; },
+        findByAccountNumber: async (userId, accountNumber) => { calls.push(["duplicate", userId, accountNumber]); return null; },
+        createBeneficiary: async (data) => { calls.push(["create", data]); return created; }
+    }, async () => {
+        await service.getAllBeneficiaries(customer);
+        await assert.rejects(service.getBeneficiaryById("15", customer), { statusCode: 404 });
+        assert.equal((await service.createBeneficiary({
+            BeneficiaryName: "External Payee", AccountNumber: "EXT-001-ABC"
+        }, customer)).AccountNumber, "EXT-001-ABC");
+    });
+    assert.equal(calls[0][1], 42);
+    assert.deepEqual(calls[1], ["get", 15n, 42]);
+    assert.deepEqual(calls[2], ["duplicate", 42, "EXT-001-ABC"]);
+    assert.equal(calls[3][1].UserID, 42);
+});
+
+test("Auditor can read audit logs but notification APIs require Admin at service layer", async () => {
+    const auditRepository = require("../src/features/audit-logs/audit-logs.repository");
+    const auditService = require("../src/features/audit-logs/audit-logs.service");
+    const notificationRepository = require("../src/features/notifications/notifications.repository");
+    const notificationService = require("../src/features/notifications/notifications.service");
+    let auditListCalls = 0;
+    let notificationCalls = 0;
+    await withMethods(auditRepository, {
+        findAllAuditLogs: async () => { auditListCalls += 1; return { logs: [], total: 0 }; }
+    }, async () => {
+        await auditService.getAllAuditLogs(auditor, {});
+        await assert.rejects(auditService.getAllAuditLogs(customer, {}), { statusCode: 403 });
+    });
+    await withMethods(notificationRepository, {
+        findAllNotifications: async () => { notificationCalls += 1; return { notifications: [], total: 0 }; }
+    }, async () => {
+        await assert.rejects(notificationService.getAllNotifications(auditor, {}), { statusCode: 403 });
+        await assert.rejects(notificationService.markAllNotificationsAsRead(auditor), { statusCode: 403 });
+    });
+    assert.equal(auditListCalls, 1);
+    assert.equal(notificationCalls, 0);
+});
+
+test("Admin user creation resolves one canonical Customer role and rejects ambiguity or unsupported roles", async () => {
+    const usersRepository = require("../src/features/users/users.repository");
+    const rolesRepository = require("../src/features/roles/roles.repository");
+    const usersService = require("../src/features/users/users.service");
+    const calls = [];
+    await withMethods(usersRepository, {
+        findUserByEmail: async () => null,
+        createUser: async (data) => { calls.push(data); return data; }
+    }, async () => {
+        await withMethods(rolesRepository, {
+            findRolesByNormalizedName: async () => [{ RoleID: 73, RoleName: " customer ", RoleKey: "CUSTOMER" }]
+        }, async () => {
+            await usersService.createUser({ FullName: "Customer", Email: "c@example.invalid", Password: "password-123" }, admin);
+        });
+        assert.equal(calls[0].RoleID, 73);
+        for (const matches of [
+            [],
+            [{ RoleID: 73, RoleName: "Customer", RoleKey: "CUSTOMER" }, { RoleID: 74, RoleName: " customer ", RoleKey: "CUSTOMER" }],
+            [{ RoleID: 75, RoleName: "Employee", RoleKey: null }]
+        ]) {
+            await withMethods(rolesRepository, {
+                findRolesByNormalizedName: async () => matches
+            }, async () => {
+                await assert.rejects(usersService.createUser({
+                    FullName: "Another", Email: "another@example.invalid", Password: "password-123"
+                }, admin), { statusCode: 500 });
+            });
+        }
+    });
+    assert.equal(calls.length, 1, "no user record is created for missing, duplicate, or unsupported roles");
+});
+
+test("role management reads require Admin and role mutations remain disabled", async () => {
+    const rolesRepository = require("../src/features/roles/roles.repository");
+    const rolesService = require("../src/features/roles/roles.service");
+    let readCalls = 0;
+    await withMethods(rolesRepository, {
+        getAllRoles: async () => { readCalls += 1; return []; }
+    }, async () => {
+        assert.deepEqual(await rolesService.getAllRoles(admin), []);
+        await assert.rejects(rolesService.getAllRoles(customer), { statusCode: 403 });
+    });
+    assert.equal(readCalls, 1);
+    await assert.rejects(rolesService.createRole({ RoleName: "NewRole" }), { statusCode: 403 });
+    await assert.rejects(rolesService.updateRole("1", {}), { statusCode: 403 });
+    await assert.rejects(rolesService.deleteRole("1"), { statusCode: 403 });
+});

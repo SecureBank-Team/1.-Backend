@@ -57,14 +57,15 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     }
 
     // Users API can only create Customer accounts
-    const customerRole = await rolesRepository.findRoleByNormalizedName("Customer");
+    const customerRoles = await rolesRepository.findRolesByNormalizedName("Customer");
 
-    if (!customerRole || customerRole.RoleKey !== ROLE_KEYS.CUSTOMER) {
+    if (customerRoles.length !== 1 || customerRoles[0].RoleKey !== ROLE_KEYS.CUSTOMER) {
         throw createError(
-            "Default Customer role does not exist",
+            "Default Customer role is missing, ambiguous, or unsupported",
             500
         );
     }
+    const customerRole = customerRoles[0];
 
     const passwordHash = await bcrypt.hash(Password, 12);
 

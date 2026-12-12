@@ -140,6 +140,7 @@ test("new access tokens omit role claims while login response retains RoleID", a
     assert.equal(access.payload.tokenType, "access");
     assert.equal("RoleID" in access.payload, false);
     assert.equal("RoleKey" in access.payload, false);
+    assert.equal("RoleName" in access.payload, false);
     assert.equal("role" in access.payload, false);
     assert.equal("permissions" in access.payload, false);
     assert.ok(access.payload.exp - access.payload.iat <= 300);
@@ -247,4 +248,67 @@ test("logout verifies the refresh token and revokes its stored hash", async () =
     assert.equal(calls.revocations.length, 1);
     assert.match(calls.revocations[0].hash, /^[a-f0-9]{64}$/);
     assert.equal(calls.revocations[0].userId, user.UserID);
+});
+
+test("refresh repository atomically revokes old hash and creates replacement", async () => {
+    const operations = [];
+    const replacement = { TokenHash: "new-hash" };
+    const repository = createAuthRepository({
+        $transaction: async (callback) => callback({
+            refreshTokens: {
+                updateMany: async (query) => {
+                    operations.push(["update", query]);
+                    return { count: 1 };
+                },
+                create: async (query) => {
+                    operations.push(["create", query]);
+                    return replacement;
+                }
+            }
+        })
+    });
+    const result = await repository.rotateRefreshToken("old-hash", 23, { TokenHash: "new-hash", UserID: 23 });
+    assert.equal(result, replacement);
+    assert.equal(operations.length, 2);
+    assert.equal(operations[0][0], "update");
+    assert.deepEqual(operations[0][1].where.TokenHash, "old-hash");
+    assert.equal(operations[0][1].where.UserID, 23);
+    assert.equal(operations[0][1].where.RevokedAt, null);
+    assert.ok(operations[0][1].where.ExpiresAt.gt instanceof Date);
+    assert.ok(operations[0][1].data.RevokedAt instanceof Date);
+    assert.equal(operations[0][1].data.ReplacedByTokenHash, "new-hash");
+    assert.deepEqual(operations[1], ["create", { data: { TokenHash: "new-hash", UserID: 23 } }]);
+});
+
+test("refresh repository does not create a replacement when conditional rotation loses", async () => {
+    let createCalls = 0;
+    let transactionCalls = 0;
+    const repository = createAuthRepository({
+        $transaction: async (callback) => {
+            transactionCalls += 1;
+            return callback({
+                refreshTokens: {
+                    updateMany: async () => ({ count: 0 }),
+                    create: async () => { createCalls += 1; }
+                }
+            });
+        }
+    });
+    await assert.rejects(repository.rotateRefreshToken("used-hash", 23, { TokenHash: "replacement" }), {
+        code: "REFRESH_TOKEN_REJECTED"
+    });
+    assert.equal(transactionCalls, 1);
+    assert.equal(createCalls, 0);
+});
+
+test("refresh repository revocation is scoped to the active matching user token", async () => {
+    let query;
+    const repository = createAuthRepository({
+        refreshTokens: {
+            updateMany: async (input) => { query = input; return { count: 1 }; }
+        }
+    });
+    await repository.revokeRefreshToken("token-hash", 23);
+    assert.deepEqual(query.where, { TokenHash: "token-hash", UserID: 23, RevokedAt: null });
+    assert.ok(query.data.RevokedAt instanceof Date);
 });
