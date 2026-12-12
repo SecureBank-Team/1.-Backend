@@ -88,6 +88,36 @@ const findAccountForPrincipal = (tx, accountId, principal) => isAdmin(principal)
     : tx.accounts.findFirst({ where: { AccountID: accountId, UserID: principal.UserID } });
 
 // =====================================
+// Deadlock Retry
+// =====================================
+const DEADLOCK_RETRY_ATTEMPTS = 3;
+
+// SQL Server picks a deadlock victim by rolling its transaction back, so a
+// retry is safe: the victim made no durable change. Anything else propagates.
+const isRetryableTransactionError = (error) => error?.code === "P2034" ||
+    /deadlock|write conflict|1205/i.test(String(error?.message || ""));
+
+const runMoneyTransaction = async (work) => {
+    let attempt = 0;
+
+    for (;;) {
+        attempt += 1;
+
+        try {
+            return await prisma.$transaction(work);
+        } catch (error) {
+            if (attempt >= DEADLOCK_RETRY_ATTEMPTS || !isRetryableTransactionError(error)) {
+                throw error;
+            }
+
+            // Short jittered backoff so the two transactions do not collide again.
+            const backoffMs = 20 * attempt + Math.floor(Math.random() * 30);
+            await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        }
+    }
+};
+
+// =====================================
 // Idempotency Helpers
 // =====================================
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,64}$/;
@@ -204,7 +234,7 @@ const deposit = async (
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
     try {
-        return await prisma.$transaction(async (tx) => {
+        return await runMoneyTransaction(async (tx) => {
 
             // 0. A retried request returns the transaction its key already created
             const replay = await findReplayTransaction(tx, storageKey);
@@ -312,7 +342,7 @@ const withdraw = async (
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
     try {
-        return await prisma.$transaction(async (tx) => {
+        return await runMoneyTransaction(async (tx) => {
 
             // 0. A retried request returns the transaction its key already created
             const replay = await findReplayTransaction(tx, storageKey);
@@ -449,7 +479,7 @@ const transfer = async (
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
     try {
-        return await prisma.$transaction(async (tx) => {
+        return await runMoneyTransaction(async (tx) => {
 
             // 3. A retried request returns the transaction its key already created
             const replay = await findReplayTransaction(tx, storageKey);
@@ -511,47 +541,50 @@ const transfer = async (
             assertWithinTransactionLimit(transferAmount);
             await assertDailyOutflowAllowed(tx, requester.userId, transferAmount);
 
-            // 10. Deduct from sender atomically
-            const senderUpdate = await tx.accounts.updateMany({
-                where: {
-                    AccountID: normalizedFromAccountId,
-                    AccountStatus: "Active",
-                    Balance: {
-                        gte: transferAmount
-                    }
+            // 10. Move the money in a fixed order: always touch the lower
+            // AccountID first, so A -> B and B -> A cannot deadlock each other.
+            const transferLegs = [
+                {
+                    accountId: normalizedFromAccountId,
+                    direction: "debit"
                 },
-                data: {
-                    Balance: {
-                        decrement: transferAmount
-                    }
+                {
+                    accountId: normalizedToAccountId,
+                    direction: "credit"
                 }
-            });
+            ].sort((left, right) => (
+                left.accountId < right.accountId ? -1 : left.accountId > right.accountId ? 1 : 0
+            ));
 
-            if (senderUpdate.count !== 1) {
-                throw createError(
-                    "Insufficient balance or sender account is not active",
-                    409
-                );
-            }
+            for (const leg of transferLegs) {
+                const isDebit = leg.direction === "debit";
 
-            // 11. Add to receiver only if still active
-            const receiverUpdate = await tx.accounts.updateMany({
-                where: {
-                    AccountID: normalizedToAccountId,
-                    AccountStatus: "Active"
-                },
-                data: {
-                    Balance: {
-                        increment: transferAmount
-                    }
+                const legUpdate = await tx.accounts.updateMany({
+                    where: isDebit
+                        ? {
+                            AccountID: leg.accountId,
+                            AccountStatus: "Active",
+                            Balance: {
+                                gte: transferAmount
+                            }
+                        }
+                        : {
+                            AccountID: leg.accountId,
+                            AccountStatus: "Active"
+                        },
+                    data: isDebit
+                        ? { Balance: { decrement: transferAmount } }
+                        : { Balance: { increment: transferAmount } }
+                });
+
+                if (legUpdate.count !== 1) {
+                    throw createError(
+                        isDebit
+                            ? "Insufficient balance or sender account is not active"
+                            : "Receiver account is not active",
+                        409
+                    );
                 }
-            });
-
-            if (receiverUpdate.count !== 1) {
-                throw createError(
-                    "Receiver account is not active",
-                    409
-                );
             }
 
             // 12. Create transaction
