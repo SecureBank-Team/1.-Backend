@@ -2,13 +2,15 @@
   Read-only structural comparison for the schema created by
   prisma/migrations/0_baseline/migration.sql.
 
-  Run in SSMS with the target database selected (intended target:
-  SecureBankDB_MigrationTest). This script reads catalog metadata only. It does
+  This script is restricted to SecureBankDB_MigrationTest and reads catalog metadata only. It does
   not read table rows, create permanent objects, or access migration history.
   Adoption is prohibited unless the final result is PASS and every result set
   has been reviewed. A FAIL or SQL error means stop; do not resolve the baseline.
 */
 SET NOCOUNT ON;
+
+IF DB_NAME() <> N'SecureBankDB_MigrationTest'
+    THROW 51220, 'Baseline equivalence is restricted to SecureBankDB_MigrationTest.', 1;
 
 DECLARE @ExpectedTables TABLE (TableName sysname PRIMARY KEY);
 INSERT INTO @ExpectedTables VALUES
@@ -177,7 +179,7 @@ WHERE e.TableName IS NULL OR a.TableName IS NULL;
  SELECT t.name TableName,c.name ColumnName,ty.name TypeName,c.max_length MaxLength,c.precision PrecisionValue,c.scale ScaleValue,c.is_nullable IsNullable,
         CONVERT(bit,CASE WHEN ic.object_id IS NULL THEN 0 ELSE 1 END) IsIdentity,
         TRY_CONVERT(decimal(38,0),ic.seed_value) IdentitySeed,TRY_CONVERT(decimal(38,0),ic.increment_value) IdentityIncrement,
-        dc.name DefaultName,dc.definition DefaultExpression,c.is_computed IsComputed,c.is_sparse IsSparse,c.is_rowguidcol IsRowGuid,
+        dc.name DefaultName,dc.definition DefaultExpression,c.default_object_id DefaultObjectId,c.is_computed IsComputed,c.is_sparse IsSparse,c.is_rowguidcol IsRowGuid,
         c.generated_always_type GeneratedAlwaysType,c.is_hidden IsHidden,c.is_filestream IsFileStream,
         c.collation_name ColumnCollation,ty.name SystemTypeName
  FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN sys.columns c ON c.object_id=t.object_id
@@ -193,7 +195,7 @@ FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
  a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR
  (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND a.ColumnCollation<>CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)) OR
- (e.DefaultExpression IS NULL AND a.DefaultExpression IS NOT NULL) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
+ (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
  (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND CONVERT(varbinary(max),LTRIM(RTRIM(a.DefaultExpression)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.DefaultExpression))));
 
 /* PK, unique constraints and indexes: structural signatures; names are informational only. */
@@ -202,6 +204,7 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR 
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyColumns,
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.is_included_column=1 ORDER BY ic2.index_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') IncludeColumns,
         i.is_primary_key IsPrimaryKey,i.is_unique_constraint IsUniqueConstraint,i.is_disabled IsDisabled,i.has_filter HasFilter,i.filter_definition FilterDefinition,
+        STUFF((SELECT N','+CASE WHEN id.is_descending_key=1 THEN N'DESC' ELSE N'ASC' END FROM sys.index_columns id WHERE id.object_id=i.object_id AND id.index_id=i.index_id AND id.key_ordinal>0 ORDER BY id.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyDirections,
         CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.index_columns id WHERE id.object_id=i.object_id AND id.index_id=i.index_id AND id.key_ordinal>0 AND id.is_descending_key=1) THEN 1 ELSE 0 END) HasDescendingKeys
  FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
  WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0 AND i.is_hypothetical=0
@@ -223,7 +226,7 @@ SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no extra index signature
 FROM ActualIndexes a
 WHERE NOT EXISTS (
  SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName=a.TableName AND e.IsUnique=a.IsUnique AND e.TypeDescription=a.TypeDescription AND e.KeyColumns=a.KeyColumns AND e.IsPrimaryKey=a.IsPrimaryKey AND e.IsUniqueConstraint=a.IsUniqueConstraint
- AND ISNULL(a.IncludeColumns,N'')=N'' AND a.IsDisabled=0 AND a.HasFilter=0 AND a.HasDescendingKeys=0
+        AND ISNULL(a.IncludeColumns,N'')=N'' AND a.IsDisabled=0 AND a.HasFilter=0 AND a.HasDescendingKeys=0
 )
 AND NOT EXISTS (SELECT 1 FROM @Mismatches m WHERE m.Category=N'INDEX' AND m.ObjectName=CONCAT(a.TableName,N'.',CONCAT(a.IsUnique,N'|',a.TypeDescription,N'|',a.KeyColumns,N'|',a.IsPrimaryKey,N'|',a.IsUniqueConstraint)));
 

@@ -116,6 +116,12 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
+    assert.match(baselineEquivalence, /DB_NAME\(\)\s*<>\s*N'SecureBankDB_MigrationTest'/);
+    assert.match(baselineEquivalence, /THROW 51220/);
+    assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
+    assert.match(baselineEquivalence, /DefaultObjectId<>0/);
+    assert.match(baselineEquivalence, /KeyDirections/);
+    assert.match(baselineEquivalence, /HasDescendingKeys=0/);
     for (const table of tableNames) {
         assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
         assert.ok(baseline.includes(`CREATE TABLE [dbo].[${table}]`), `baseline missing table ${table}`);
@@ -138,6 +144,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
         }
     }
     assert.equal(baselineTableBlocks.length, 14);
+    assert.equal(tableNames.length, new Set(tableNames).size, "table manifest must not contain duplicate names");
     assert.equal((baselineEquivalence.match(/\(N'[^']+',N'[^']+',N'(?:bigint|int|varchar|nvarchar|char|decimal|bit|datetime2|date|uniqueidentifier)'/g) || []).length, baselineColumnCount);
     for (const checkName of expectedCheckNames) assert.ok(baselineEquivalence.includes(`N'${checkName}'`), `equivalence manifest missing ${checkName}`);
     assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
@@ -174,6 +181,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
         const orderedMapping = sources.map((column, index) => `${column}>${targets[index]}`).join(",");
         assert.ok(baselineEquivalence.includes(`(N'${name}',N'${sourceTable}',N'${orderedMapping}',N'${targetTable}'`), `FK mapping for ${name} must match baseline order`);
     }
+    const baselineForeignKeyCount = [...baseline.matchAll(/ADD CONSTRAINT \[[^\]]+\] FOREIGN KEY/g)].length;
+    assert.equal((baselineEquivalence.match(/,N'NO_ACTION',N'NO_ACTION'\)/g) || []).length, baselineForeignKeyCount,
+        "FK manifest must have one action row for every baseline FK, with no missing or duplicate entries");
 
     for (const [, name, kind, physicalType, columns] of baseline.matchAll(/CONSTRAINT \[([^\]]+)\] (PRIMARY KEY|UNIQUE) (CLUSTERED|NONCLUSTERED) \(([^)]+)\)/g)) {
         // Find the enclosing CREATE TABLE block so the target table comes from the baseline definition.
@@ -200,6 +210,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
         const keyColumns = [...columns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column).join(",");
         assert.ok(baselineEquivalence.includes(`(N'${tableName}',N'${name}',0,N'${physicalType}',N'${keyColumns}',0,0)`), `standalone index manifest for ${name} must match baseline`);
     }
+    const baselineStandaloneIndexes = [...baseline.matchAll(/CREATE (?:CLUSTERED|NONCLUSTERED) INDEX \[([^\]]+)\]/g)].length;
+    assert.equal((baselineEquivalence.match(/,0,N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',0,0\)/g) || []).length, baselineStandaloneIndexes,
+        "index manifest must include every standalone baseline index exactly once");
 
     for (const [, table, definition] of baselineTableBlocks) {
         for (const [, column, , , declarationTail] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
