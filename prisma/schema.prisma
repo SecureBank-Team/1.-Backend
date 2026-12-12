@@ -130,6 +130,9 @@ model Transactions {
   Description                                   String?             @db.NVarChar(255)
   CreatedAt                                     DateTime            @default(dbgenerated("sysdatetime()"), map: "DF__Transacti__Creat__797309D9")
   ReferenceNumber                               String              @unique(map: "IX_Transactions_ReferenceNumber") @default(dbgenerated("newid()"), map: "DF__Transacti__Refer__7A672E12") @db.UniqueIdentifier
+  // "<UserId>:<client key>" for retried money requests. Uniqueness for non-NULL
+  // values is enforced by the filtered index in a migration.
+  IdempotencyKey                                String?             @db.VarChar(96)
   TransactionLedger                             TransactionLedger[]
   Accounts_Transactions_FromAccountIDToAccounts Accounts?           @relation("Transactions_FromAccountIDToAccounts", fields: [FromAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_FromAccount")
   Accounts_Transactions_ToAccountIDToAccounts   Accounts?           @relation("Transactions_ToAccountIDToAccounts", fields: [ToAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_ToAccount")
