@@ -12,6 +12,24 @@ const ADMIN_ONLY_ACTIONS = new Set([
 ]);
 const ADMIN_ONLY_OPERATION_SET = new Set(ADMIN_ONLY_OPERATIONS);
 
+// Customer operations are limited to approved Customer capabilities.
+// canAccessOwner separately enforces ownership for each allowed operation.
+const CUSTOMER_OPERATIONS = Object.freeze({
+    "accounts:list": { action: "list", permission: "ViewAccounts" },
+    "accounts:get": { action: "read", permission: "ViewAccounts" },
+    "accounts:create": { action: "create", permission: "CreateAccount" },
+    "transactions:list": { action: "list", permission: "ViewTransactions" },
+    "transactions:get": { action: "read", permission: "ViewTransactions" },
+    "transactions:deposit": { action: "deposit", permission: "MakeDeposit" },
+    "transactions:withdraw": { action: "withdraw", permission: "MakeWithdrawal" },
+    "transactions:transfer": { action: "transfer", permission: "MakeTransfer" },
+    "beneficiaries:list": { action: "list", permission: "ManageBeneficiaries" },
+    "beneficiaries:get": { action: "read", permission: "ManageBeneficiaries" },
+    "beneficiaries:create": { action: "create", permission: "ManageBeneficiaries" },
+    "beneficiaries:update": { action: "update", permission: "ManageBeneficiaries" },
+    "beneficiaries:delete": { action: "delete", permission: "ManageBeneficiaries" }
+});
+
 const normalizeRoleKey = (roleKey) => {
     if (typeof roleKey !== "string") return null;
     const normalized = roleKey.trim().toUpperCase();
@@ -67,8 +85,18 @@ const isApprovedAuditorRead = (operation, permission, action) => {
     if (typeof operation !== "string" || typeof permission !== "string") return false;
     const expectedPermission = AUDITOR_READ_OPERATIONS[operation.trim()];
     if (!expectedPermission || expectedPermission !== permission.trim()) return false;
-    if (action === undefined) return true;
-    return typeof action === "string" && ["read", "list"].includes(action.trim().toLowerCase());
+    const expectedAction = operation.trim().endsWith(":list") ? "list" : "read";
+    return typeof action === "string" && action.trim().toLowerCase() === expectedAction;
+};
+
+const isApprovedCustomerOperation = (operation, permission, action) => {
+    if (typeof operation !== "string" || typeof permission !== "string" || typeof action !== "string") {
+        return false;
+    }
+    const approved = CUSTOMER_OPERATIONS[operation.trim()];
+    return Boolean(approved) &&
+        approved.permission === permission.trim() &&
+        approved.action === action.trim().toLowerCase();
 };
 
 const canPerformAction = (principal, action, operation, permission) => {
@@ -78,7 +106,7 @@ const canPerformAction = (principal, action, operation, permission) => {
             hasPermission(principal, permission);
     }
     return getRoleKey(principal) === ROLE_KEYS.CUSTOMER &&
-        typeof action === "string" && Boolean(action.trim());
+        isApprovedCustomerOperation(operation, permission, action);
 };
 
 const isAdminOnlyAction = (action) => typeof action === "string" &&
@@ -87,11 +115,12 @@ const isAdminOnlyOperation = (operation) => typeof operation === "string" &&
     ADMIN_ONLY_OPERATION_SET.has(operation.trim());
 const canPerformAdminOnlyAction = (principal) => isAdmin(principal);
 
-const canAccessOwner = (principal, ownerUserId, { permission, operation, action = "read" } = {}) => {
+const canAccessOwner = (principal, ownerUserId, { permission, operation, action } = {}) => {
     if (!hasPermission(principal, permission)) return false;
     if (isAdmin(principal)) return true;
     if (isAuditor(principal)) return isApprovedAuditorRead(operation, permission, action);
-    if (getRoleKey(principal) !== ROLE_KEYS.CUSTOMER) return false;
+    if (getRoleKey(principal) !== ROLE_KEYS.CUSTOMER ||
+        !isApprovedCustomerOperation(operation, permission, action)) return false;
 
     const ownerId = normalizeUserId(ownerUserId);
     const customerId = normalizeUserId(principal.userId ?? principal.UserID);
@@ -100,7 +129,7 @@ const canAccessOwner = (principal, ownerUserId, { permission, operation, action 
 
 const canAccess = (principal, {
     permission,
-    action = "read",
+    action,
     operation,
     ownerUserId
 } = {}) => {
