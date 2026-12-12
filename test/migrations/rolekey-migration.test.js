@@ -167,6 +167,39 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     for (const name of baselineConstraintNames) {
         assert.ok(baselineEquivalence.includes(`N'${name}'`), `baseline manifest should derive expected object ${name}`);
     }
+
+    for (const [, sourceTable, name, sourceColumns, targetTable, targetColumns] of baseline.matchAll(/ALTER TABLE \[dbo\]\.\[([^\]]+)\] ADD CONSTRAINT \[([^\]]+)\] FOREIGN KEY \(([^)]+)\) REFERENCES \[dbo\]\.\[([^\]]+)\] \(([^)]+)\)/g)) {
+        const sources = [...sourceColumns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column);
+        const targets = [...targetColumns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column);
+        const orderedMapping = sources.map((column, index) => `${column}>${targets[index]}`).join(",");
+        assert.ok(baselineEquivalence.includes(`(N'${name}',N'${sourceTable}',N'${orderedMapping}',N'${targetTable}'`), `FK mapping for ${name} must match baseline order`);
+    }
+
+    for (const [, name, kind, physicalType, columns] of baseline.matchAll(/CONSTRAINT \[([^\]]+)\] (PRIMARY KEY|UNIQUE) (CLUSTERED|NONCLUSTERED) \(([^)]+)\)/g)) {
+        // Find the enclosing CREATE TABLE block so the target table comes from the baseline definition.
+        const block = baselineTableBlocks.find(([, , definition]) => definition.includes(`CONSTRAINT [${name}]`));
+        assert.ok(block, `baseline index constraint ${name} must belong to a table`);
+        const tableName = block[1];
+        const keyColumns = [...columns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column).join(",");
+        const isPrimaryKey = kind === "PRIMARY KEY" ? 1 : 0;
+        const isUniqueConstraint = kind === "UNIQUE" ? 1 : 0;
+        assert.ok(baselineEquivalence.includes(`(N'${tableName}',N'${name}',1,N'${physicalType}',N'${keyColumns}',${isPrimaryKey},${isUniqueConstraint})`), `index manifest classification for ${name} must match baseline`);
+    }
+    for (const [, physicalType, name, tableName, columns] of baseline.matchAll(/CREATE (CLUSTERED|NONCLUSTERED) INDEX \[([^\]]+)\] ON \[dbo\]\.\[([^\]]+)\] \(([^)]+)\)/g)) {
+        const keyColumns = [...columns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column).join(",");
+        assert.ok(baselineEquivalence.includes(`(N'${tableName}',N'${name}',0,N'${physicalType}',N'${keyColumns}',0,0)`), `standalone index manifest for ${name} must match baseline`);
+    }
+
+    for (const [, table, definition] of baselineTableBlocks) {
+        for (const [, column, , , declarationTail] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
+            const constraint = declarationTail.match(/CONSTRAINT \[([^\]]+)\] DEFAULT (.+?)(?:,\s*)?$/i);
+            if (!constraint) continue;
+            const [, name, baselineExpression] = constraint;
+            const expectedCatalogExpression = `(${baselineExpression.trim()})`.replace(/'/g, "''");
+            assert.ok(baselineEquivalence.includes(`N'${name}'`), `default manifest should include baseline constraint ${name}`);
+            assert.ok(baselineEquivalence.includes(`N'${expectedCatalogExpression}'`), `default expression expectation should be mechanically derived from ${table}.${column}`);
+        }
+    }
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
