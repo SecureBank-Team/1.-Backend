@@ -34,6 +34,7 @@ function normalizeOuterSqlExpression(value) {
         let depth = 0;
         let inString = false;
         let inBracket = false;
+        let inDoubleQuote = false;
         let enclosesWholeExpression = true;
         for (let index = 0; index < expression.length; index++) {
             const character = expression[index];
@@ -43,15 +44,19 @@ function normalizeOuterSqlExpression(value) {
             } else if (inBracket) {
                 if (character === "]" && expression[index + 1] === "]") index++;
                 else if (character === "]") inBracket = false;
+            } else if (inDoubleQuote) {
+                if (character === '"' && expression[index + 1] === '"') index++;
+                else if (character === '"') inDoubleQuote = false;
             } else if (character === "'") inString = true;
             else if (character === "[") inBracket = true;
+            else if (character === '"') inDoubleQuote = true;
             else if (character === "(") depth++;
             else if (character === ")" && --depth === 0 && index < expression.length - 1) {
                 enclosesWholeExpression = false;
                 break;
             }
         }
-        if (!enclosesWholeExpression || depth !== 0 || inString || inBracket) break;
+        if (!enclosesWholeExpression || depth !== 0 || inString || inBracket || inDoubleQuote) break;
         expression = trimSqlWhitespace(expression.slice(1, -1));
     }
     return expression;
@@ -390,6 +395,7 @@ test("expression normalization strips only balanced redundant outer parentheses"
     assert.equal(normalizeOuterSqlExpression("\t(\r\n([Amount] > 0)\t)\n"), "[Amount] > 0");
     assert.equal(normalizeOuterSqlExpression("((N'keep (these) spaces'))"), "N'keep (these) spaces'");
     assert.equal(normalizeOuterSqlExpression("([Column (name)] = N'x''(y)')"), "[Column (name)] = N'x''(y)'");
+    assert.equal(normalizeOuterSqlExpression('("Column (name)" = "Other (name)")'), '"Column (name)" = "Other (name)"');
 
     const expected = normalizeOuterSqlExpression("([Amount] > 0) OR ([Amount] < 10)");
     assert.notEqual(expected, normalizeOuterSqlExpression("([Amount] > 0) AND ([Amount] < 10)"));

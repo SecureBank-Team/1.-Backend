@@ -189,7 +189,7 @@ FROM @ExpectedChecks e
 LEFT JOIN sys.check_constraints cc ON CONVERT(varbinary(256),cc.name)=CONVERT(varbinary(256),e.CheckName);
 
 DECLARE @PairId int,@Side tinyint,@Expression nvarchar(max),@ExpressionLength int,
-        @Position int,@Depth int,@InString bit,@InBracket bit,@IsWrapped bit,@Character nchar(1);
+        @Position int,@Depth int,@InString bit,@InBracket bit,@InDoubleQuote bit,@IsWrapped bit,@Character nchar(1);
 SELECT @PairId=MIN(PairId) FROM @ExpressionPairs;
 WHILE @PairId IS NOT NULL
 BEGIN
@@ -208,7 +208,7 @@ BEGIN
       SET @IsWrapped=1;
       WHILE @IsWrapped=1 AND LEN(@Expression)>=2 AND LEFT(@Expression,1)=N'(' AND RIGHT(@Expression,1)=N')'
       BEGIN
-        SET @Depth=0; SET @InString=0; SET @InBracket=0; SET @Position=1;
+        SET @Depth=0; SET @InString=0; SET @InBracket=0; SET @InDoubleQuote=0; SET @Position=1;
         SET @ExpressionLength=LEN(@Expression); SET @IsWrapped=1;
         WHILE @Position<=@ExpressionLength
         BEGIN
@@ -223,8 +223,14 @@ BEGIN
             IF @Character=N']' AND SUBSTRING(@Expression,@Position+1,1)=N']' SET @Position=@Position+1;
             ELSE IF @Character=N']' SET @InBracket=0;
           END
+          ELSE IF @InDoubleQuote=1
+          BEGIN
+            IF @Character=N'"' AND SUBSTRING(@Expression,@Position+1,1)=N'"' SET @Position=@Position+1;
+            ELSE IF @Character=N'"' SET @InDoubleQuote=0;
+          END
           ELSE IF @Character=N'''' SET @InString=1
           ELSE IF @Character=N'[' SET @InBracket=1
+          ELSE IF @Character=N'"' SET @InDoubleQuote=1
           ELSE IF @Character=N'(' SET @Depth=@Depth+1
           ELSE IF @Character=N')'
           BEGIN
@@ -234,7 +240,7 @@ BEGIN
           END;
           SET @Position=@Position+1;
         END;
-        IF @Depth<>0 OR @InString=1 OR @InBracket=1 SET @IsWrapped=0;
+        IF @Depth<>0 OR @InString=1 OR @InBracket=1 OR @InDoubleQuote=1 SET @IsWrapped=0;
         IF @IsWrapped=1
         BEGIN
           SET @Expression=SUBSTRING(@Expression,2,@ExpressionLength-2);
