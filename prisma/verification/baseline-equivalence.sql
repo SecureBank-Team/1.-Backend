@@ -11,6 +11,8 @@ SET NOCOUNT ON;
 
 IF DB_NAME() <> N'SecureBankDB_MigrationTest'
     THROW 51220, 'Baseline equivalence is restricted to SecureBankDB_MigrationTest.', 1;
+IF DATABASEPROPERTYEX(DB_NAME(),N'Collation') IS NULL
+    THROW 51221, 'Database collation metadata is unavailable; equivalence cannot be established.', 1;
 
 DECLARE @ExpectedTables TABLE (TableName sysname PRIMARY KEY);
 INSERT INTO @ExpectedTables VALUES
@@ -179,8 +181,10 @@ WHERE e.TableName IS NULL OR a.TableName IS NULL;
  SELECT t.name TableName,c.name ColumnName,ty.name TypeName,c.max_length MaxLength,c.precision PrecisionValue,c.scale ScaleValue,c.is_nullable IsNullable,
         CONVERT(bit,CASE WHEN ic.object_id IS NULL THEN 0 ELSE 1 END) IsIdentity,
         TRY_CONVERT(decimal(38,0),ic.seed_value) IdentitySeed,TRY_CONVERT(decimal(38,0),ic.increment_value) IdentityIncrement,
+        CONVERT(bit,ISNULL(ic.is_not_for_replication,0)) IdentityNotForReplication,
         dc.name DefaultName,dc.definition DefaultExpression,c.default_object_id DefaultObjectId,c.is_computed IsComputed,c.is_sparse IsSparse,c.is_rowguidcol IsRowGuid,
-        c.generated_always_type GeneratedAlwaysType,c.is_hidden IsHidden,c.is_filestream IsFileStream,
+        c.generated_always_type GeneratedAlwaysType,c.is_hidden IsHidden,c.is_filestream IsFileStream,c.is_ansi_padded IsAnsiPadded,
+        ty.is_user_defined IsUserDefined,c.is_masked IsMasked,c.encryption_type EncryptionType,
         c.collation_name ColumnCollation,ty.name SystemTypeName
  FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN sys.columns c ON c.object_id=t.object_id
  JOIN sys.types ty ON ty.user_type_id=c.user_type_id LEFT JOIN sys.identity_columns ic ON ic.object_id=c.object_id AND ic.column_id=c.column_id
@@ -193,8 +197,8 @@ SELECT N'COLUMN',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.Column
  CASE WHEN a.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(a.TypeName,N'|len=',a.MaxLength,N'|p=',a.PrecisionValue,N'|s=',a.ScaleValue,N'|null=',a.IsNullable,N'|identity=',a.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),a.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),a.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(a.DefaultExpression,N'<none>')) END
 FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND a.ColumnName=e.ColumnName
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
- a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR
- (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND a.ColumnCollation<>CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)) OR
+ a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR a.IsAnsiPadded<>1 OR a.IsUserDefined=1 OR a.IsMasked=1 OR a.EncryptionType IS NOT NULL OR a.IdentityNotForReplication=1 OR
+ (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
  (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
  (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
  (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND CONVERT(varbinary(max),LTRIM(RTRIM(a.DefaultExpression)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.DefaultExpression))));
@@ -206,18 +210,18 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR 
         STUFF((SELECT N','+CASE WHEN ic2.is_descending_key=1 THEN N'DESC' ELSE N'ASC' END FROM sys.index_columns ic2 WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyDirections,
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.is_included_column=1 ORDER BY ic2.index_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') IncludeColumns,
         i.is_primary_key IsPrimaryKey,i.is_unique_constraint IsUniqueConstraint,i.is_disabled IsDisabled,i.has_filter HasFilter,i.filter_definition FilterDefinition,
-        i.fill_factor FillFactor,i.is_padded IsPadded,i.ignore_dup_key IgnoreDupKey
+        i.fill_factor FillFactor,i.is_padded IsPadded,i.ignore_dup_key IgnoreDupKey,i.is_hypothetical IsHypothetical
  FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
- WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0 AND i.is_hypothetical=0
+ WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0
 )
 INSERT INTO @Mismatches
 SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),N'<exact name and baseline structure>',
-       CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled) END
+       CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
 FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName=e.TableName AND CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName)
 WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
       a.KeyDirections LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'')<>N'' OR
       a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
-      a.FilterDefinition IS NOT NULL OR a.FillFactor<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0
+      a.HasFilter<>0 OR a.FilterDefinition IS NOT NULL OR a.FillFactor<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)

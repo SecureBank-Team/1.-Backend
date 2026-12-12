@@ -120,7 +120,16 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
+    assert.match(baselineEquivalence, /IdentityNotForReplication/);
+    assert.match(baselineEquivalence, /IsAnsiPadded<>1/);
+    assert.match(baselineEquivalence, /IsUserDefined=1/);
+    assert.match(baselineEquivalence, /IsMasked=1/);
+    assert.match(baselineEquivalence, /EncryptionType IS NOT NULL/);
     assert.match(baselineEquivalence, /KeyDirections/);
+    assert.match(baselineEquivalence, /a\.IncludeColumns/);
+    assert.match(baselineEquivalence, /a\.FilterDefinition IS NOT NULL/);
+    assert.match(baselineEquivalence, /a\.IsDisabled<>0/);
+    assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
     assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
