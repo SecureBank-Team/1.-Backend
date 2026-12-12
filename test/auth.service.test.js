@@ -114,6 +114,17 @@ test("registration does not create a user when Customer role lookup is absent or
     }
 });
 
+test("registration lookup errors fail closed without user creation", async () => {
+    setSecrets();
+    const { service, calls } = makeHarness({
+        authRepository: { findRolesByNormalizedName: async () => { throw new Error("lookup failed"); } }
+    });
+    await assert.rejects(service.register({
+        FullName: "New Customer", Email: "new@example.invalid", Password: "password-123"
+    }));
+    assert.equal(calls.createdUsers.length, 0);
+});
+
 test("new access tokens omit role claims while login response retains RoleID", async () => {
     setSecrets();
     const { service } = makeHarness();
@@ -157,6 +168,20 @@ test("refresh rejects invalid, expired, revoked, mismatched, and rejected-rotati
     setSecrets();
     const invalidHarness = makeHarness();
     await assert.rejects(invalidHarness.service.refreshAccessToken("invalid"), { statusCode: 401 });
+
+    const invalidClaims = [
+        jwt.sign({ UserID: user.UserID, tokenType: "refresh", jti: "bad" }, "wrong-secret", { algorithm: "HS256", expiresIn: "7d" }),
+        jwt.sign({ UserID: user.UserID, tokenType: "refresh", jti: "bad" }, REFRESH_SECRET, { algorithm: "HS384", expiresIn: "7d" }),
+        jwt.sign({ UserID: user.UserID, tokenType: "refresh", jti: "bad" }, REFRESH_SECRET, { algorithm: "HS256", expiresIn: -1 }),
+        jwt.sign({ UserID: user.UserID, tokenType: "access", jti: "bad" }, REFRESH_SECRET, { algorithm: "HS256", expiresIn: "7d" }),
+        jwt.sign({ UserID: 0, tokenType: "refresh", jti: "bad" }, REFRESH_SECRET, { algorithm: "HS256", expiresIn: "7d" }),
+        jwt.sign({ UserID: 1.5, tokenType: "refresh", jti: "bad" }, REFRESH_SECRET, { algorithm: "HS256", expiresIn: "7d" }),
+        jwt.sign({ UserID: user.UserID, tokenType: "refresh" }, REFRESH_SECRET, { algorithm: "HS256", expiresIn: "7d" }),
+        jwt.sign({ UserID: user.UserID, tokenType: "refresh", jti: "no-exp" }, REFRESH_SECRET, { algorithm: "HS256" })
+    ];
+    for (const token of invalidClaims) {
+        await assert.rejects(invalidHarness.service.refreshAccessToken(token), { statusCode: 401 });
+    }
 
     const refresh = jwt.sign({ UserID: user.UserID, tokenType: "refresh", jti: "jti" },
         REFRESH_SECRET, { algorithm: "HS256", expiresIn: "7d" });

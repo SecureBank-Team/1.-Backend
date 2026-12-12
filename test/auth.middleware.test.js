@@ -176,6 +176,23 @@ test("fails closed on principal lookup errors and missing users", async (t) => {
     assert.equal(missing.res.statusCode, 401);
 });
 
+test("rejects missing bearer credentials and missing or weak access secrets", async (t) => {
+    const middleware = createAuthenticateToken({
+        resolvePrincipal: async () => principal(),
+        logger: { error() {} }
+    });
+    const noHeader = response();
+    await middleware({ headers: {} }, noHeader, () => assert.fail("next must not run"));
+    assert.equal(noHeader.statusCode, 401);
+
+    process.env.ACCESS_TOKEN_SECRET = "short";
+    const weakSecret = response();
+    await middleware({ headers: { authorization: `Bearer ${accessToken()}` } }, weakSecret,
+        () => assert.fail("next must not run"));
+    assert.equal(weakSecret.statusCode, 500);
+    process.env.ACCESS_TOKEN_SECRET = SECRET;
+});
+
 test("verifies access tokens with the existing HS256 allowlist", async (t) => {
     const result = await invoke(t, accessToken(), async () => principal());
     assert.equal(result.nextCount, 1);
