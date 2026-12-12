@@ -31,6 +31,26 @@ const createError = (message, statusCode) => {
     return error;
 };
 
+// One pattern for create and update, so an address that would be rejected on
+// creation cannot be slipped in through an update. The length bound matches
+// Users.Email NVARCHAR(150); a longer value would only fail at the database.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_MAX_LENGTH = 150;
+
+const normalizeEmail = (value) => {
+    if (typeof value !== "string") {
+        throw createError("Invalid email", 400);
+    }
+
+    const email = value.trim();
+
+    if (email.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(email)) {
+        throw createError("Invalid email", 400);
+    }
+
+    return email;
+};
+
 // =====================================
 // Get All Users
 // =====================================
@@ -61,7 +81,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
         );
     }
 
-    const cleanEmail = Email.trim();
+    const cleanEmail = normalizeEmail(Email);
 
     const existingUser =
         await usersRepository.findUserByEmail(cleanEmail);
@@ -246,7 +266,7 @@ const updateUser = async (id, data, requester) => {
             throw createError("Invalid email", 400);
         }
 
-        const cleanEmail = Email.trim();
+        const cleanEmail = normalizeEmail(Email);
 
         const userWithEmail =
             await usersRepository.findUserByEmail(cleanEmail);
