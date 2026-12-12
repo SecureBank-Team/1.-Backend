@@ -7,7 +7,8 @@ const { ROLE_KEYS } = require("../roles/role-keys");
 const { AUDIT_ACTIONS, writeAuditLog } = require("../audit-logs/audit-log.writer");
 const {
     assertWithinTransactionLimit,
-    assertDailyOutflowAllowed
+    ensureDailyOutflowCounter,
+    reserveDailyOutflow
 } = require("./transaction-limits");
 
 // =====================================
@@ -367,6 +368,11 @@ const withdraw = async (
     const withdrawalAmount = validateAmount(amount, "withdrawal");
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
+    // The daily counter row has to exist before the amount can be reserved, and
+    // creating it outside the money transaction keeps a duplicate key race away
+    // from a transaction that also moves balances.
+    await ensureDailyOutflowCounter(prisma, requester.userId);
+
     try {
         return await runMoneyTransaction(async (tx) => {
 
@@ -406,7 +412,7 @@ const withdraw = async (
 
             // Limits are enforced before any money moves
             assertWithinTransactionLimit(withdrawalAmount);
-            await assertDailyOutflowAllowed(tx, requester.userId, withdrawalAmount);
+            await reserveDailyOutflow(tx, requester.userId, withdrawalAmount);
 
             // 5. Atomically deduct balance
             // The balance condition prevents concurrent overdrafts
@@ -497,6 +503,11 @@ const transfer = async (
     const transferAmount = validateAmount(amount, "transfer");
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
+    // The daily counter row has to exist before the amount can be reserved, and
+    // creating it outside the money transaction keeps a duplicate key race away
+    // from a transaction that also moves balances.
+    await ensureDailyOutflowCounter(prisma, requester.userId);
+
     try {
         return await runMoneyTransaction(async (tx) => {
 
@@ -564,7 +575,7 @@ const transfer = async (
 
             // Limits are enforced before any money moves
             assertWithinTransactionLimit(transferAmount);
-            await assertDailyOutflowAllowed(tx, requester.userId, transferAmount);
+            await reserveDailyOutflow(tx, requester.userId, transferAmount);
 
             // 10. Move the money in a fixed order: always touch the lower
             // AccountID first, so A -> B and B -> A cannot deadlock each other.
