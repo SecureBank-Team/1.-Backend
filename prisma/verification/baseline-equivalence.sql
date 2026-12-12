@@ -195,43 +195,37 @@ FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
  a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR
  (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND a.ColumnCollation<>CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)) OR
+ (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
  (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
  (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND CONVERT(varbinary(max),LTRIM(RTRIM(a.DefaultExpression)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.DefaultExpression))));
 
-/* PK, unique constraints and indexes: structural signatures; names are informational only. */
+/* Indexes, primary keys, and unique constraints are matched by exact name and structure. */
 ;WITH ActualIndexes AS (
  SELECT t.name TableName,i.name IndexName,i.is_unique IsUnique,i.type_desc TypeDescription,
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyColumns,
+        STUFF((SELECT N','+CASE WHEN ic2.is_descending_key=1 THEN N'DESC' ELSE N'ASC' END FROM sys.index_columns ic2 WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyDirections,
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.is_included_column=1 ORDER BY ic2.index_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') IncludeColumns,
         i.is_primary_key IsPrimaryKey,i.is_unique_constraint IsUniqueConstraint,i.is_disabled IsDisabled,i.has_filter HasFilter,i.filter_definition FilterDefinition,
-        CONVERT(bit,CASE WHEN EXISTS(SELECT 1 FROM sys.index_columns id WHERE id.object_id=i.object_id AND id.index_id=i.index_id AND id.key_ordinal>0 AND id.is_descending_key=1) THEN 1 ELSE 0 END) HasDescendingKeys
+        i.fill_factor FillFactor,i.is_padded IsPadded,i.ignore_dup_key IgnoreDupKey
  FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
  WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0 AND i.is_hypothetical=0
 )
 INSERT INTO @Mismatches
-SELECT N'INDEX',CONCAT(g.TableName,N'.',g.IndexSignature),CONVERT(nvarchar(50),g.ExpectedCount),CONVERT(nvarchar(50),COALESCE(a.ActualCount,0))
-FROM (
- SELECT TableName,CONCAT(IsUnique,N'|',TypeDescription,N'|',KeyColumns,N'|',IsPrimaryKey,N'|',IsUniqueConstraint) IndexSignature,COUNT_BIG(*) ExpectedCount
- FROM @ExpectedIndexes GROUP BY TableName,IsUnique,TypeDescription,KeyColumns,IsPrimaryKey,IsUniqueConstraint
-) g
-LEFT JOIN (
- SELECT TableName,CONCAT(IsUnique,N'|',TypeDescription,N'|',KeyColumns,N'|',IsPrimaryKey,N'|',IsUniqueConstraint) IndexSignature,COUNT_BIG(*) ActualCount
- FROM ActualIndexes WHERE ISNULL(IncludeColumns,N'')=N'' AND IsDisabled=0 AND HasFilter=0 AND HasDescendingKeys=0
- GROUP BY TableName,IsUnique,TypeDescription,KeyColumns,IsPrimaryKey,IsUniqueConstraint
-) a ON a.TableName=g.TableName AND a.IndexSignature=g.IndexSignature
-WHERE COALESCE(a.ActualCount,0)<>g.ExpectedCount
+SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),N'<exact name and baseline structure>',
+       CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled) END
+FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName=e.TableName AND CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName)
+WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
+      a.KeyDirections LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'')<>N'' OR
+      a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
+      a.FilterDefinition IS NOT NULL OR a.FillFactor<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0
 UNION ALL
-SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no extra index signature>',CONCAT(a.IsUnique,N'|',a.TypeDescription,N'|',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|descending=',a.HasDescendingKeys)
-FROM ActualIndexes a
-WHERE NOT EXISTS (
- SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName=a.TableName AND e.IsUnique=a.IsUnique AND e.TypeDescription=a.TypeDescription AND e.KeyColumns=a.KeyColumns AND e.IsPrimaryKey=a.IsPrimaryKey AND e.IsUniqueConstraint=a.IsUniqueConstraint
-        AND ISNULL(a.IncludeColumns,N'')=N'' AND a.IsDisabled=0 AND a.HasFilter=0 AND a.HasDescendingKeys=0
-)
-AND NOT EXISTS (SELECT 1 FROM @Mismatches m WHERE m.Category=N'INDEX' AND m.ObjectName=CONCAT(a.TableName,N'.',CONCAT(a.IsUnique,N'|',a.TypeDescription,N'|',a.KeyColumns,N'|',a.IsPrimaryKey,N'|',a.IsUniqueConstraint)));
+SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
+       CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)
+FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName=a.TableName AND CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName));
 
-/* Foreign keys: names are informational; ordered column mappings and enforcement state define equivalence. */
+/* Foreign keys: exact names, dbo endpoints, ordered mappings, actions, and enforcement state. */
 ;WITH ActualFks AS (
- SELECT fk.object_id,fk.name FkName,st.name SourceTable,tt.name TargetTable,
+ SELECT fk.object_id,fk.name FkName,ss.name SourceSchema,st.name SourceTable,ts.name TargetSchema,tt.name TargetTable,
         STUFF((SELECT N','+s2.name+N'>'+t2.name FROM sys.foreign_key_columns fkc2
                JOIN sys.columns s2 ON s2.object_id=fkc2.parent_object_id AND s2.column_id=fkc2.parent_column_id
                JOIN sys.columns t2 ON t2.object_id=fkc2.referenced_object_id AND t2.column_id=fkc2.referenced_column_id
@@ -239,31 +233,32 @@ AND NOT EXISTS (SELECT 1 FROM @Mismatches m WHERE m.Category=N'INDEX' AND m.Obje
         fk.delete_referential_action_desc DeleteAction,fk.update_referential_action_desc UpdateAction,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
  FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
  JOIN sys.tables st ON st.object_id=fk.parent_object_id JOIN sys.schemas ss ON ss.schema_id=st.schema_id
- JOIN sys.tables tt ON tt.object_id=fk.referenced_object_id
+ JOIN sys.tables tt ON tt.object_id=fk.referenced_object_id JOIN sys.schemas ts ON ts.schema_id=tt.schema_id
  WHERE ss.name=N'dbo'
- GROUP BY fk.object_id,fk.name,st.name,tt.name,fk.delete_referential_action_desc,fk.update_referential_action_desc,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
+ GROUP BY fk.object_id,fk.name,ss.name,st.name,ts.name,tt.name,fk.delete_referential_action_desc,fk.update_referential_action_desc,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
 )
 INSERT INTO @Mismatches
-SELECT N'FOREIGN KEY',CONCAT(e.SourceTable,N' -> ',e.TargetTable,N' (',e.ColumnMapping,N')'),N'<one enabled trusted FK>',CONVERT(nvarchar(40),COUNT(a.object_id))
-FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON a.SourceTable=e.SourceTable AND a.TargetTable=e.TargetTable AND a.ColumnMapping=e.ColumnMapping AND a.DeleteAction=e.DeleteAction AND a.UpdateAction=e.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0
-GROUP BY e.SourceTable,e.TargetTable,e.ColumnMapping HAVING COUNT(a.object_id)<>1
+SELECT N'FOREIGN KEY',CONCAT(N'dbo.',e.SourceTable,N'.',e.FkName),N'<exact name, dbo endpoints, ordered columns and trusted enabled actions>',
+       CASE WHEN a.object_id IS NULL THEN N'<missing>' ELSE CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
+FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON CONVERT(varbinary(256),a.FkName)=CONVERT(varbinary(256),e.FkName)
+WHERE a.object_id IS NULL OR a.SourceSchema<>N'dbo' OR a.SourceTable<>e.SourceTable OR a.TargetSchema<>N'dbo' OR a.TargetTable<>e.TargetTable OR a.ColumnMapping<>e.ColumnMapping OR a.DeleteAction<>e.DeleteAction OR a.UpdateAction<>e.UpdateAction OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
-SELECT N'FOREIGN KEY',CONCAT(a.SourceTable,N' -> ',a.TargetTable,N' (',a.ColumnMapping,N')'),N'<no extra or unenforced FK>',CONCAT(a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication,N'|name=',a.FkName)
-FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE e.SourceTable=a.SourceTable AND e.TargetTable=a.TargetTable AND e.ColumnMapping=a.ColumnMapping AND e.DeleteAction=a.DeleteAction AND e.UpdateAction=a.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0);
+SELECT N'FOREIGN KEY',CONCAT(a.SourceSchema,N'.',a.SourceTable,N'.',a.FkName),N'<no unexpected foreign key>',CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
+FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE CONVERT(varbinary(256),e.FkName)=CONVERT(varbinary(256),a.FkName));
 
-/* CHECK expressions use conservative normalization: only outer whitespace is trimmed.
-   Parentheses, operators, identifier spelling and string literal contents remain exact. Names are informational. */
+/* CHECK names and expressions are exact; only outer expression whitespace is trimmed. */
 ;WITH ActualChecks AS (
  SELECT cc.name CheckName,t.name TableName,cc.definition Definition,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication
  FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo'
 )
 INSERT INTO @Mismatches
-SELECT N'CHECK',CONCAT(e.TableName,N'|',e.Definition),N'<one matching enabled trusted CHECK>',CONVERT(nvarchar(40),COUNT(a.CheckName))
-FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON a.TableName=e.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0
-GROUP BY e.TableName,e.Definition HAVING COUNT(a.CheckName)<>1
+SELECT N'CHECK',CONCAT(N'dbo.',e.TableName,N'.',e.CheckName),N'<exact name, expression, enabled and trusted>',
+       CASE WHEN a.CheckName IS NULL THEN N'<missing>' ELSE CONCAT(a.TableName,N'|',a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
+FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
+WHERE a.CheckName IS NULL OR a.TableName<>e.TableName OR CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
-SELECT N'CHECK',CONCAT(a.TableName,N'|',a.Definition),N'<no extra or unenforced CHECK>',CONCAT(N'name=',a.CheckName,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
-FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE e.TableName=a.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0);
+SELECT N'CHECK',CONCAT(N'dbo.',a.TableName,N'.',a.CheckName),N'<no unexpected CHECK>',CONCAT(a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
+FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONVERT(varbinary(256),e.CheckName)=CONVERT(varbinary(256),a.CheckName));
 
 /* A baseline-target schema must not contain user tables outside dbo or extras in dbo. */
 INSERT INTO @Mismatches

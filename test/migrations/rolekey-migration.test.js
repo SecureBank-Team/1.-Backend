@@ -120,7 +120,16 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
-    assert.match(baselineEquivalence, /HasDescendingKeys=0/);
+    assert.match(baselineEquivalence, /KeyDirections/);
+    assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
+    assert.match(baselineEquivalence, /a\.DefaultName/);
+    assert.match(baselineEquivalence, /e\.DefaultName/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)=CONVERT\(varbinary\(256\),e\.FkName\)/);
+    assert.match(baselineEquivalence, /SourceSchema<>N'dbo'/);
+    assert.match(baselineEquivalence, /TargetSchema<>N'dbo'/);
+    assert.match(baselineEquivalence, /a\.CheckName/);
+    assert.match(baselineEquivalence, /EXTRA TRIGGER/);
     for (const table of tableNames) {
         assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
         assert.ok(baseline.includes(`CREATE TABLE [dbo].[${table}]`), `baseline missing table ${table}`);
@@ -151,15 +160,17 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /ColumnMapping nvarchar/);
     assert.match(baselineEquivalence, /is_primary_key IsPrimaryKey/);
     assert.match(baselineEquivalence, /is_unique_constraint IsUniqueConstraint/);
-    assert.match(baselineEquivalence, /HasDescendingKeys/);
+    assert.match(baselineEquivalence, /KeyDirections/);
     assert.match(baselineEquivalence, /IncludeColumns/);
     assert.match(baselineEquivalence, /i.has_filter HasFilter/);
     assert.match(baselineEquivalence, /i.is_disabled IsDisabled/);
     assert.doesNotMatch(baselineEquivalence, /LIKE N'PK\[_\]%'/, "PK classification must come from catalog flags, not names");
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(/);
     assert.doesNotMatch(baselineEquivalence, /UPPER\(REPLACE|NormalizedDefinition/);
-    assert.match(baselineEquivalence, /Names are informational/);
-    assert.doesNotMatch(baselineEquivalence, /a\.DefaultName\s*<>\s*e\.DefaultName/);
+    assert.doesNotMatch(baselineEquivalence, /names are informational/i);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),e\.DefaultName\)/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.CheckName\)/);
     assert.match(baselineEquivalence, /IsComputed|is_computed/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
     assert.match(baselineEquivalence, /SELECT N'FAIL'/);
