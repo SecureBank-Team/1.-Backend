@@ -108,6 +108,21 @@ const countFailedLoginAttempts = async (email, since) => {
 };
 
 // =====================================
+// Find Latest Failed Login Attempt
+// =====================================
+const findLatestFailedLoginAttempt = async (email) => {
+    return await prisma.loginAttempts.findFirst({
+        where: {
+            Email: email,
+            IsSuccessful: false
+        },
+        orderBy: {
+            AttemptTime: "desc"
+        }
+    });
+};
+
+// =====================================
 // Create Login Attempt
 // =====================================
 const createLoginAttempt = async ({
@@ -132,5 +147,6 @@ module.exports = {
     revokeRefreshToken,
     rotateRefreshToken,
     countFailedLoginAttempts,
+    findLatestFailedLoginAttempt,
     createLoginAttempt
 };
