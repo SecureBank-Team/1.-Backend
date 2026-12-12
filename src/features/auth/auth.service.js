@@ -546,6 +546,19 @@ const refreshAccessToken = async (refreshToken) => {
         );
     } catch (error) {
         if (error.code === "REFRESH_TOKEN_REJECTED") {
+            // A token that was already rotated has been presented again, so it
+            // has leaked. End every session for the user instead of leaving the
+            // holder of the newer token with a working refresh token.
+            await authRepository.revokeAllRefreshTokensForUser(decoded.UserID);
+
+            await writeAuditLogSafely({
+                userId: decoded.UserID,
+                actionType: AUDIT_ACTIONS.REFRESH_TOKEN_REUSE,
+                tableName: "RefreshTokens",
+                recordId: decoded.UserID,
+                details: "Refresh token reused; every session for the user was revoked"
+            });
+
             throw createError(
                 "Refresh token has already been used or revoked",
                 401
