@@ -221,7 +221,7 @@ FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName=e.TableName AND
 WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
       a.KeyDirections LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'')<>N'' OR
       a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
-      a.HasFilter<>0 OR a.FilterDefinition IS NOT NULL OR a.FillFactor<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0
+      a.FilterDefinition IS NOT NULL OR a.FillFactor<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)

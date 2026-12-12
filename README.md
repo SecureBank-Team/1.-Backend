@@ -35,4 +35,4 @@ If rollback is required, stop application rollout, restore/verify the backup pla
 
 ## Checks
 
-Run `npm test`, `npx --no-install prisma validate --schema prisma/schema.prisma`, and `git diff --check`. SQL Server tests are opt-in with `ROLEKEY_SQLSERVER_TESTS=1` and a confirmed disposable local SQL Server target; they were not run as part of repository-only work.
+**Current review checks:** `node --test --test-concurrency=1 test/migrations/rolekey-migration.test.js` passed 10 tests with 9 SQL Server integration tests skipped. `npm test` (configured with serial test-file execution to avoid Windows `spawn UNKNOWN` when the built-in runner launches parallel workers) passed 59 tests, failed 0, and skipped 9 SQL Server integration tests. `node node_modules/prisma/build/index.js validate --schema prisma/schema.prisma` passed. `git diff --check` passed. No SQL Server was contacted; database equivalence remains NOT VERIFIED pending a manual SSMS run against `SecureBankDB_MigrationTest`.

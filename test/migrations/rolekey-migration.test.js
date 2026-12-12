@@ -128,6 +128,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /KeyDirections/);
     assert.match(baselineEquivalence, /a\.IncludeColumns/);
     assert.match(baselineEquivalence, /a\.FilterDefinition IS NOT NULL/);
+    assert.match(baselineEquivalence, /a\.HasFilter<>0/);
     assert.match(baselineEquivalence, /a\.IsDisabled<>0/);
     assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
     assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
