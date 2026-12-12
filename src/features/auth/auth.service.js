@@ -4,6 +4,7 @@ const defaultBcrypt = require("bcrypt");
 const defaultJwt = require("jsonwebtoken");
 const defaultCrypto = require("crypto");
 const defaultAuthRepository = require("./auth.repository");
+const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 const SUPPORTED_ROLE_KEYS = new Set(["ADMIN", "CUSTOMER", "AUDITOR"]);
 
 const createAuthService = (dependencies = {}) => {
@@ -252,6 +253,13 @@ const checkLoginLockout = async (email) => {
             lockStatus.remainingMs / 60000
         );
 
+        await writeAuditLogSafely({
+            userId: null,
+            actionType: AUDIT_ACTIONS.LOGIN_LOCKED,
+            tableName: "LoginAttempts",
+            details: "Login rejected while the account lockout was active"
+        });
+
         throw createError(
             `Account temporarily locked. Try again in ${remainingMinutes} minute(s).`,
             423
@@ -264,6 +272,14 @@ const checkLoginLockout = async (email) => {
 // =====================================
 const handleFailedLogin = async (userId, email) => {
     await recordLoginAttempt(userId, email, false);
+
+    await writeAuditLogSafely({
+        userId,
+        actionType: AUDIT_ACTIONS.LOGIN_FAILED,
+        tableName: "Users",
+        recordId: userId,
+        details: "Failed login attempt"
+    });
 
     await checkLoginLockout(email);
 
@@ -418,6 +434,14 @@ const login = async ({ Email, Password }) => {
         normalizedEmail,
         true
     );
+
+    await writeAuditLogSafely({
+        userId: user.UserID,
+        actionType: AUDIT_ACTIONS.LOGIN_SUCCESS,
+        tableName: "Users",
+        recordId: user.UserID,
+        details: "Successful password login"
+    });
 
     return {
         accessToken,
@@ -586,6 +610,13 @@ const logout = async (refreshToken) => {
             401
         );
     }
+
+    await writeAuditLogSafely({
+        userId: decoded.UserID,
+        actionType: AUDIT_ACTIONS.LOGOUT,
+        tableName: "RefreshTokens",
+        details: "Refresh token revoked on logout"
+    });
 
     return {
         message: "Logout successful"
