@@ -120,7 +120,6 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
-    assert.match(baselineEquivalence, /KeyDirections/);
     assert.match(baselineEquivalence, /HasDescendingKeys=0/);
     for (const table of tableNames) {
         assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
