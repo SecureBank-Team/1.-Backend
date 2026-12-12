@@ -169,6 +169,78 @@ INSERT INTO @ExpectedChecks VALUES
 
 DECLARE @Mismatches TABLE (Category nvarchar(40), ObjectName nvarchar(300), Expected nvarchar(1000), Actual nvarchar(1000));
 
+/* Expression normalization removes only surrounding whitespace and redundant outer parentheses. */
+DECLARE @ExpressionPairs TABLE (
+  PairId int IDENTITY(1,1) PRIMARY KEY, ExpressionKind nvarchar(16), ObjectKey nvarchar(300),
+  ExpectedExpression nvarchar(max), ActualExpression nvarchar(max),
+  NormalizedExpected nvarchar(max) NULL, NormalizedActual nvarchar(max) NULL
+);
+INSERT INTO @ExpressionPairs(ExpressionKind,ObjectKey,ExpectedExpression,ActualExpression)
+SELECT N'DEFAULT',CONCAT(e.TableName,N'.',e.ColumnName),e.DefaultExpression,dc.definition
+FROM @ExpectedColumns e
+JOIN sys.tables t ON t.name COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT
+JOIN sys.schemas s ON s.schema_id=t.schema_id AND s.name COLLATE DATABASE_DEFAULT=N'dbo'
+JOIN sys.columns c ON c.object_id=t.object_id AND c.name COLLATE DATABASE_DEFAULT=e.ColumnName COLLATE DATABASE_DEFAULT
+LEFT JOIN sys.default_constraints dc ON dc.parent_object_id=c.object_id AND dc.parent_column_id=c.column_id
+WHERE e.DefaultExpression IS NOT NULL;
+INSERT INTO @ExpressionPairs(ExpressionKind,ObjectKey,ExpectedExpression,ActualExpression)
+SELECT N'CHECK',e.CheckName,e.Definition,cc.definition
+FROM @ExpectedChecks e
+LEFT JOIN sys.check_constraints cc ON CONVERT(varbinary(256),cc.name)=CONVERT(varbinary(256),e.CheckName);
+
+DECLARE @PairId int,@Side tinyint,@Expression nvarchar(max),@ExpressionLength int,
+        @Position int,@Depth int,@InString bit,@InBracket bit,@IsWrapped bit,@Character nchar(1);
+SELECT @PairId=MIN(PairId) FROM @ExpressionPairs;
+WHILE @PairId IS NOT NULL
+BEGIN
+  SET @Side=1;
+  WHILE @Side<=2
+  BEGIN
+    SELECT @Expression=CASE WHEN @Side=1 THEN ExpectedExpression ELSE ActualExpression END
+    FROM @ExpressionPairs WHERE PairId=@PairId;
+    IF @Expression IS NOT NULL
+    BEGIN
+      SET @Expression=LTRIM(RTRIM(@Expression));
+      SET @IsWrapped=1;
+      WHILE @IsWrapped=1 AND LEN(@Expression)>=2 AND LEFT(@Expression,1)=N'(' AND RIGHT(@Expression,1)=N')'
+      BEGIN
+        SET @Depth=0; SET @InString=0; SET @InBracket=0; SET @Position=1;
+        SET @ExpressionLength=LEN(@Expression); SET @IsWrapped=1;
+        WHILE @Position<=@ExpressionLength
+        BEGIN
+          SET @Character=SUBSTRING(@Expression,@Position,1);
+          IF @InString=1
+          BEGIN
+            IF @Character=N'''' AND SUBSTRING(@Expression,@Position+1,1)=N'''' SET @Position=@Position+1;
+            ELSE IF @Character=N'''' SET @InString=0;
+          END
+          ELSE IF @InBracket=1
+          BEGIN
+            IF @Character=N']' AND SUBSTRING(@Expression,@Position+1,1)=N']' SET @Position=@Position+1;
+            ELSE IF @Character=N']' SET @InBracket=0;
+          END
+          ELSE IF @Character=N'''' SET @InString=1
+          ELSE IF @Character=N'[' SET @InBracket=1
+          ELSE IF @Character=N'(' SET @Depth=@Depth+1
+          ELSE IF @Character=N')'
+          BEGIN
+            SET @Depth=@Depth-1;
+            IF @Depth=0 AND @Position<@ExpressionLength SET @IsWrapped=0;
+            IF @Depth<0 SET @IsWrapped=0;
+          END;
+          SET @Position=@Position+1;
+        END;
+        IF @Depth<>0 OR @InString=1 OR @InBracket=1 SET @IsWrapped=0;
+        IF @IsWrapped=1 SET @Expression=LTRIM(RTRIM(SUBSTRING(@Expression,2,@ExpressionLength-2)));
+      END;
+      IF @Side=1 UPDATE @ExpressionPairs SET NormalizedExpected=@Expression WHERE PairId=@PairId;
+      ELSE UPDATE @ExpressionPairs SET NormalizedActual=@Expression WHERE PairId=@PairId;
+    END;
+    SET @Side=@Side+1;
+  END;
+  SELECT @PairId=MIN(PairId) FROM @ExpressionPairs WHERE PairId>@PairId;
+END;
+
 /* Tables: exact set in dbo. */
 INSERT INTO @Mismatches
 SELECT N'TABLE', COALESCE(e.TableName,a.TableName), IIF(e.TableName IS NULL,N'<absent>',N'<present>'), IIF(a.TableName IS NULL,N'<absent>',N'<present>')
@@ -203,8 +275,10 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABAS
  a.IsUserDefined=1 OR a.IsMasked=1 OR a.EncryptionType IS NOT NULL OR a.IdentityNotForReplication=1 OR a.RuleObjectId<>0 OR a.IsColumnSet=1 OR a.XmlCollectionId<>0 OR
  (a.SystemTypeName COLLATE DATABASE_DEFAULT IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
  (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
- (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
- (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND CONVERT(varbinary(max),LTRIM(RTRIM(a.DefaultExpression)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.DefaultExpression))));
+ (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR
+ (e.DefaultExpression IS NOT NULL AND (a.DefaultExpression IS NULL OR EXISTS(
+   SELECT 1 FROM @ExpressionPairs x WHERE x.ExpressionKind=N'DEFAULT' AND x.ObjectKey COLLATE DATABASE_DEFAULT=CONCAT(e.TableName,N'.',e.ColumnName) COLLATE DATABASE_DEFAULT AND
+   (x.NormalizedActual IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected)))));
 
 /* Indexes, primary keys, and unique constraints are matched by exact name and structure. */
 ;WITH ActualIndexes AS (
@@ -276,7 +350,11 @@ INSERT INTO @Mismatches
 SELECT N'CHECK',CONCAT(N'dbo.',e.TableName,N'.',e.CheckName),N'<exact name, expression, enabled and trusted>',
        CASE WHEN a.CheckName IS NULL THEN N'<missing>' ELSE CONCAT(a.TableName,N'|',a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
-WHERE a.CheckName IS NULL OR a.TableName COLLATE DATABASE_DEFAULT<>e.TableName COLLATE DATABASE_DEFAULT OR CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
+WHERE a.CheckName IS NULL OR a.TableName COLLATE DATABASE_DEFAULT<>e.TableName COLLATE DATABASE_DEFAULT OR
+      EXISTS(SELECT 1 FROM @ExpressionPairs x WHERE x.ExpressionKind=N'CHECK' AND CONVERT(varbinary(256),x.ObjectKey)=CONVERT(varbinary(256),e.CheckName) AND
+             (x.NormalizedActual IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected))) OR
+      (SELECT COUNT_BIG(*) FROM ActualChecks x WHERE CONVERT(varbinary(256),x.CheckName)=CONVERT(varbinary(256),e.CheckName))<>1 OR
+      a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
 SELECT N'CHECK',CONCAT(N'dbo.',a.TableName,N'.',a.CheckName),N'<no unexpected CHECK>',CONCAT(a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
 FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONVERT(varbinary(256),e.CheckName)=CONVERT(varbinary(256),a.CheckName));
