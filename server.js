@@ -4,6 +4,7 @@ const cors = require("cors");
 require("dotenv").config();
 
 const prisma = require("./config/prisma");
+const { requestContextMiddleware } = require("./src/utils/request-context");
 
 const usersRoutes = require("./src/features/users/users.routes");
 const authRoutes = require("./src/features/auth/auth.routes");
@@ -23,6 +24,9 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 }
 
 app.disable("x-powered-by");
+
+// Per-request context (client IP) used by audit logging.
+app.use(requestContextMiddleware);
 
 app.use(cors({
     origin: process.env.FRONTEND_URL || false,
