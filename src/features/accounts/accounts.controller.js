@@ -1,6 +1,7 @@
 
 const accountsService = require("./accounts.service");
 const { serializeData } = require("../../utils/serialize");
+const { logRequestError } = require("../../utils/request-context");
 
 // =====================================
 // Handle Common Errors
@@ -9,7 +10,7 @@ const handleError = (res, error, defaultMessage) => {
     const statusCode = error.statusCode || 500;
 
     if (statusCode === 500) {
-        console.error(defaultMessage, error);
+        logRequestError(defaultMessage, error);
     }
 
     return res.status(statusCode).json({
