@@ -477,7 +477,7 @@ const getTransactions = async (principal) => {
         };
     }
 
-    // Admin and Auditor can see all transactions; Employee is unsupported.
+    // Admin and Auditor can see all transactions; Customer queries are owner-filtered.
     return await prisma.transactions.findMany({
         where: whereCondition,
 

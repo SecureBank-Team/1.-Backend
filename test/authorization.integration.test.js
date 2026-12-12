@@ -71,6 +71,29 @@ test("customer account service scopes collection and detail reads to the databas
     assert.deepEqual(calls, [["list", 42], ["detail", "123", 42]]);
 });
 
+test("account close and account-type mutations are blocked in services for non-Admin principals", async () => {
+    const accountRepository = require("../src/features/accounts/accounts.repository");
+    const accountService = require("../src/features/accounts/accounts.service");
+    const accountTypeRepository = require("../src/features/account-types/account-types.repository");
+    const accountTypeService = require("../src/features/account-types/account-types.service");
+    let repositoryCalls = 0;
+    await withMethods(accountRepository, {
+        getAccountById: async () => { repositoryCalls += 1; return { AccountStatus: "Active" }; },
+        freezeAccount: async () => { repositoryCalls += 1; }
+    }, async () => {
+        await assert.rejects(accountService.freezeAccount("1", customer), { statusCode: 403 });
+    });
+    await withMethods(accountTypeRepository, {
+        createAccountType: async () => { repositoryCalls += 1; },
+        findAllAccountTypes: async () => { repositoryCalls += 1; return []; }
+    }, async () => {
+        await assert.rejects(accountTypeService.createAccountType({ TypeName: "Gold" }, customer), { statusCode: 403 });
+        await assert.rejects(accountTypeService.getAllAccountTypes(auditor), { statusCode: 403 });
+        assert.deepEqual(await accountTypeService.getAllAccountTypes(customer), []);
+    });
+    assert.equal(repositoryCalls, 1, "only the permitted Customer reference read reaches a repository");
+});
+
 test("transaction collections use relation ownership filters and unauthorized writes never start a transaction", async () => {
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
@@ -99,6 +122,48 @@ test("transaction collections use relation ownership filters and unauthorized wr
     }
 });
 
+test("transfer failure inside the transaction rolls back earlier balance changes", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const originalTransaction = prisma.$transaction;
+    const state = { senderBalance: 100, receiverBalance: 10 };
+    let transactionCalls = 0;
+    prisma.$transaction = async (callback) => {
+        transactionCalls += 1;
+        const snapshot = { ...state };
+        const tx = {
+            accounts: {
+                findFirst: async () => ({ AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: state.senderBalance }),
+                findUnique: async ({ where }) => where.AccountID === 1n
+                    ? { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: state.senderBalance }
+                    : { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "USD", Balance: state.receiverBalance },
+                updateMany: async ({ where, data }) => {
+                    if (where.AccountID === 1n) {
+                        state.senderBalance -= Number(data.Balance.decrement);
+                        return { count: 1 };
+                    }
+                    return { count: 0 };
+                }
+            },
+            transactions: { create: async () => ({ TransactionID: 3n }) },
+            transactionLedger: { create: async () => ({}) }
+        };
+        try {
+            return await callback(tx);
+        } catch (error) {
+            Object.assign(state, snapshot);
+            throw error;
+        }
+    };
+    try {
+        await assert.rejects(service.transfer("1", "2", "20", null, customer), { statusCode: 409 });
+        assert.equal(transactionCalls, 1);
+        assert.deepEqual(state, { senderBalance: 100, receiverBalance: 10 });
+    } finally {
+        prisma.$transaction = originalTransaction;
+    }
+});
+
 test("beneficiary reads and writes are owner-scoped while external bank account numbers remain valid", async () => {
     const repository = require("../src/features/beneficiaries/beneficiaries.repository");
     const service = require("../src/features/beneficiaries/beneficiaries.service");
@@ -120,6 +185,20 @@ test("beneficiary reads and writes are owner-scoped while external bank account 
     assert.deepEqual(calls[1], ["get", 15n, 42]);
     assert.deepEqual(calls[2], ["duplicate", 42, "EXT-001-ABC"]);
     assert.equal(calls[3][1].UserID, 42);
+});
+
+test("beneficiary detail query methods enforce owner ID in their Prisma filters", async () => {
+    const prisma = require("../config/prisma");
+    const repository = require("../src/features/beneficiaries/beneficiaries.repository");
+    let query;
+    const originalFindFirst = prisma.beneficiaries.findFirst;
+    prisma.beneficiaries.findFirst = async (input) => { query = input; return null; };
+    try {
+        await repository.findBeneficiaryByIdForOwner(12n, 42);
+    } finally {
+        prisma.beneficiaries.findFirst = originalFindFirst;
+    }
+    assert.deepEqual(query.where, { BeneficiaryID: 12n, UserID: 42 });
 });
 
 test("Auditor can read audit logs but notification APIs require Admin at service layer", async () => {
@@ -191,4 +270,17 @@ test("role management reads require Admin and role mutations remain disabled", a
     await assert.rejects(rolesService.createRole({ RoleName: "NewRole" }), { statusCode: 403 });
     await assert.rejects(rolesService.updateRole("1", {}), { statusCode: 403 });
     await assert.rejects(rolesService.deleteRole("1"), { statusCode: 403 });
+});
+
+test("user management service rejects non-Admin access before repository calls", async () => {
+    const repository = require("../src/features/users/users.repository");
+    const service = require("../src/features/users/users.service");
+    let calls = 0;
+    await withMethods(repository, {
+        getAllUsers: async () => { calls += 1; return []; }
+    }, async () => {
+        await assert.rejects(service.getAllUsers(customer), { statusCode: 403 });
+        assert.deepEqual(await service.getAllUsers(admin), []);
+    });
+    assert.equal(calls, 1);
 });

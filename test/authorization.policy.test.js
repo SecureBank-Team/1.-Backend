@@ -19,6 +19,7 @@ const {
     isAdminOnlyOperation,
     canPerformAdminOnlyAction,
     canAccessOwner,
+    isCustomerOwnerRequired,
     canAccess
 } = require("../src/features/roles/authorization.policy");
 
@@ -70,6 +71,8 @@ const CUSTOMER_CASES = [
     ["accounts:list", "list", "ViewAccounts"],
     ["accounts:get", "read", "ViewAccounts"],
     ["accounts:create", "create", "CreateAccount"],
+    ["account-types:list", "list", "ViewAccounts"],
+    ["account-types:get", "read", "ViewAccounts"],
     ["transactions:list", "list", "ViewTransactions"],
     ["transactions:get", "read", "ViewTransactions"],
     ["transactions:deposit", "deposit", "MakeDeposit"],
@@ -108,6 +111,7 @@ test("Customer denies arbitrary, missing, and mismatched operation inputs", () =
 
 test("Customer operations require matching ownership, including list and detail", () => {
     for (const [operation, action, permission] of CUSTOMER_CASES) {
+        if (!isCustomerOwnerRequired(operation)) continue;
         assert.equal(canAccess(customer, { operation, action, permission, ownerUserId: 9 }), false, operation);
         assert.equal(canAccess(customer, { operation, action, permission }), false, `${operation} missing owner`);
         assert.equal(canAccessOwner(customer, 9, { operation, action, permission }), false, operation);
