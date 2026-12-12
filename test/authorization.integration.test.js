@@ -201,6 +201,149 @@ test("beneficiary detail query methods enforce owner ID in their Prisma filters"
     assert.deepEqual(query.where, { BeneficiaryID: 12n, UserID: 42 });
 });
 
+test("account detail and transaction detail repositories issue exact owner-scoped Prisma filters", async () => {
+    const prisma = require("../config/prisma");
+    const accountsRepository = require("../src/features/accounts/accounts.repository");
+    const transactionService = require("../src/features/transactions/transactions.service");
+    const accountQueries = [];
+    const transactionQueries = [];
+    await withMethods(prisma.accounts, {
+        findFirst: async (query) => { accountQueries.push(query); return null; }
+    }, async () => {
+        assert.equal(await accountsRepository.getAccountByIdForOwner("77", 42), null);
+    });
+    await withMethods(prisma.transactions, {
+        findFirst: async (query) => { transactionQueries.push(query); return null; }
+    }, async () => {
+        await assert.rejects(transactionService.getTransactionById("88", customer), { statusCode: 404 });
+    });
+    assert.deepEqual(accountQueries[0].where, { AccountID: 77n, UserID: 42 });
+    assert.deepEqual(transactionQueries[0].where, {
+        AND: [
+            { TransactionID: 88n },
+            { OR: [
+                { Accounts_Transactions_FromAccountIDToAccounts: { is: { UserID: 42 } } },
+                { Accounts_Transactions_ToAccountIDToAccounts: { is: { UserID: 42 } } }
+            ] }
+        ]
+    });
+});
+
+test("beneficiary list, get, update, and delete Prisma filters all include the Customer owner", async () => {
+    const prisma = require("../config/prisma");
+    const repository = require("../src/features/beneficiaries/beneficiaries.repository");
+    const queries = [];
+    await withMethods(prisma.beneficiaries, {
+        findMany: async (query) => { queries.push(["list", query]); return []; },
+        findFirst: async (query) => { queries.push(["get-or-refetch", query]); return { BeneficiaryID: 5n, UserID: 42 }; },
+        updateMany: async (query) => { queries.push(["update", query]); return { count: 1 }; },
+        deleteMany: async (query) => { queries.push(["delete", query]); return { count: 1 }; }
+    }, async () => {
+        await repository.findAllBeneficiaries(42);
+        await repository.findBeneficiaryByIdForOwner(5n, 42);
+        await repository.updateBeneficiary(5n, { Nickname: "safe" }, 42);
+        await repository.deleteBeneficiary(5n, 42);
+    });
+    assert.deepEqual(queries[0][1].where, { UserID: 42 });
+    assert.deepEqual(queries[1][1].where, { BeneficiaryID: 5n, UserID: 42 });
+    assert.deepEqual(queries[2][1].where, { BeneficiaryID: 5n, UserID: 42 });
+    assert.deepEqual(queries[3][1].where, { BeneficiaryID: 5n, UserID: 42 });
+    assert.deepEqual(queries[4][1].where, { BeneficiaryID: 5n, UserID: 42 });
+});
+
+const makeTransferTransaction = ({
+    sender = { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "100" },
+    receiver = { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" },
+    senderUpdateCount = 1,
+    receiverUpdateCount = 1,
+    failLedger = false
+} = {}) => {
+    const calls = [];
+    const tx = {
+        accounts: {
+            findFirst: async (query) => { calls.push(["find-source", query]); return sender; },
+            findUnique: async ({ where }) => where.AccountID === 1n ? sender : receiver,
+            updateMany: async ({ where }) => {
+                calls.push(["balance-update", where]);
+                return { count: calls.filter(([kind]) => kind === "balance-update").length === 1
+                    ? senderUpdateCount : receiverUpdateCount };
+            }
+        },
+        transactions: { create: async () => { calls.push(["transaction-create"]); return { TransactionID: 9n }; } },
+        transactionLedger: { create: async ({ data }) => {
+            calls.push(["ledger-create", data]);
+            if (failLedger) throw new Error("mock ledger failure");
+            return {};
+        } }
+    };
+    return { tx, calls };
+};
+
+test("transfer rejects same-account requests before opening a transaction", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    let calls = 0;
+    prisma.$transaction = async () => { calls += 1; };
+    try {
+        await assert.rejects(service.transfer("1", "1", "10", null, customer), { statusCode: 400 });
+        assert.equal(calls, 0);
+    } finally {
+        prisma.$transaction = original;
+    }
+});
+
+test("Customer cannot use another owner's source account and no transfer writes follow", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const fixture = makeTransferTransaction({ sender: null });
+    prisma.$transaction = async (callback) => callback(fixture.tx);
+    try {
+        await assert.rejects(service.transfer("1", "2", "10", null, customer), { statusCode: 404 });
+        assert.deepEqual(fixture.calls, [["find-source", { where: { AccountID: 1n, UserID: 42 } }]]);
+    } finally {
+        prisma.$transaction = original;
+    }
+});
+
+test("transfer status, currency, and balance validation stop writes", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const cases = [
+        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Frozen", CurrencyCode: "EGP", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
+        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Closed", CurrencyCode: "EGP", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
+        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "5" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
+        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 400 }
+    ];
+    try {
+        for (const scenario of cases) {
+            const fixture = makeTransferTransaction(scenario);
+            prisma.$transaction = async (callback) => callback(fixture.tx);
+            await assert.rejects(service.transfer("1", "2", scenario.amount, null, customer), { statusCode: scenario.statusCode });
+            assert.equal(fixture.calls.some(([kind]) => kind === "balance-update" || kind === "transaction-create" || kind === "ledger-create"), false);
+        }
+    } finally {
+        prisma.$transaction = original;
+    }
+});
+
+test("ledger-write failures propagate and stop later transfer writes", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const fixture = makeTransferTransaction({ failLedger: true });
+    prisma.$transaction = async (callback) => callback(fixture.tx);
+    try {
+        await assert.rejects(service.transfer("1", "2", "10", null, customer), /mock ledger failure/);
+        assert.equal(fixture.calls.filter(([kind]) => kind === "ledger-create").length, 1);
+        assert.equal(fixture.calls.some(([kind]) => kind === "transaction-create"), true);
+    } finally {
+        prisma.$transaction = original;
+    }
+});
+
 test("Auditor can read audit logs but notification APIs require Admin at service layer", async () => {
     const auditRepository = require("../src/features/audit-logs/audit-logs.repository");
     const auditService = require("../src/features/audit-logs/audit-logs.service");
