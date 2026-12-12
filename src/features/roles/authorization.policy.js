@@ -16,6 +16,7 @@ const ADMIN_ONLY_ACTIONS = new Set([
     "create-account-for-another-user"
 ]);
 const ADMIN_ONLY_OPERATION_SET = new Set(ADMIN_ONLY_OPERATIONS);
+const trustedEmployeeScopes = new WeakMap();
 
 const normalizeRoleKey = (roleKey) => {
     if (typeof roleKey !== "string") {
@@ -32,6 +33,23 @@ const getRoleKey = (principal) => {
     }
 
     return normalizeRoleKey(principal.roleKey ?? principal.RoleKey);
+};
+
+const normalizeUserId = (userId) => {
+    if (typeof userId === "number" && Number.isSafeInteger(userId) && userId > 0) {
+        return String(userId);
+    }
+
+    if (typeof userId === "string" && /^[1-9]\d*$/.test(userId)) {
+        const value = Number(userId);
+        return Number.isSafeInteger(value) ? String(value) : null;
+    }
+
+    if (typeof userId === "bigint" && userId > 0n) {
+        return userId.toString();
+    }
+
+    return null;
 };
 
 const getAssignedPermissions = (principal) => {
@@ -123,48 +141,109 @@ const isAdminOnlyOperation = (operation) =>
 
 const canPerformAdminOnlyAction = (principal) => isAdmin(principal);
 
+// Call only from trusted server code after deriving scope from verified policy
+// and database state. Never pass request body, query, or header data here.
+const createTrustedEmployeeScope = (principal, permission, definition) => {
+    if (
+        getRoleKey(principal) !== ROLE_KEYS.EMPLOYEE ||
+        !normalizeUserId(principal.userId) ||
+        !hasPermission(principal, permission) ||
+        !definition ||
+        typeof definition !== "object"
+    ) {
+        return null;
+    }
+
+    let scope;
+
+    if (definition.type === "all") {
+        scope = Object.freeze({ type: "all" });
+    } else if (definition.type === "owner") {
+        const userId = normalizeUserId(definition.userId);
+        if (!userId) {
+            return null;
+        }
+        scope = Object.freeze({ type: "owner", userId });
+    } else {
+        return null;
+    }
+
+    trustedEmployeeScopes.set(scope, {
+        employeeUserId: normalizeUserId(principal.userId),
+        permission: permission.trim()
+    });
+
+    return scope;
+};
+
+const isTrustedEmployeeScope = (principal, permission, scope) => {
+    if (!scope || typeof scope !== "object") {
+        return false;
+    }
+
+    const grant = trustedEmployeeScopes.get(scope);
+    return Boolean(
+        grant &&
+        grant.employeeUserId === normalizeUserId(principal?.userId) &&
+        grant.permission === permission &&
+        hasPermission(principal, permission)
+    );
+};
+
 const canAccessOwner = (
     principal,
     ownerUserId,
     { permission, scope, operation, action = "read" } = {}
 ) => {
-    if (isAdmin(principal)) {
-        return true;
+    if (!hasPermission(principal, permission)) {
+        return false;
     }
 
     const roleKey = getRoleKey(principal);
 
-    if (roleKey === ROLE_KEYS.AUDITOR) {
-        return isApprovedAuditorRead(operation, permission, action) &&
-            hasPermission(principal, permission);
+    if (roleKey === ROLE_KEYS.ADMIN) {
+        return true;
     }
+
+    if (roleKey === ROLE_KEYS.AUDITOR) {
+        return isApprovedAuditorRead(operation, permission, action);
+    }
+
+    const normalizedOwnerId = normalizeUserId(ownerUserId);
 
     if (roleKey === ROLE_KEYS.CUSTOMER) {
-        return ownerUserId !== undefined &&
-            ownerUserId !== null &&
-            principal.userId !== undefined &&
-            principal.userId !== null &&
-            String(ownerUserId) === String(principal.userId);
+        const customerUserId = normalizeUserId(principal.userId);
+        return normalizedOwnerId !== null &&
+            customerUserId !== null &&
+            normalizedOwnerId === customerUserId;
     }
 
-    if (roleKey !== ROLE_KEYS.EMPLOYEE || !hasPermission(principal, permission)) {
-        return false;
-    }
-
-    if (!scope || typeof scope !== "object") {
+    if (
+        roleKey !== ROLE_KEYS.EMPLOYEE ||
+        !isTrustedEmployeeScope(principal, permission, scope)
+    ) {
         return false;
     }
 
     if (scope.type === "all") {
-        return true;
+        // Collections may be global; detail access still needs a known owner.
+        return action === "list" || normalizedOwnerId !== null;
     }
 
-    return scope.type === "owner" &&
-        ownerUserId !== undefined &&
-        ownerUserId !== null &&
-        scope.userId !== undefined &&
-        scope.userId !== null &&
-        String(ownerUserId) === String(scope.userId);
+    if (scope.type === "owner") {
+        const scopeOwnerId = normalizeUserId(scope.userId);
+        if (!scopeOwnerId) {
+            return false;
+        }
+
+        if (action === "list" && normalizedOwnerId === null) {
+            return true;
+        }
+
+        return normalizedOwnerId !== null && normalizedOwnerId === scopeOwnerId;
+    }
+
+    return false;
 };
 
 const canAccess = (
@@ -186,18 +265,19 @@ const canAccess = (
         return false;
     }
 
-    if (ownerUserId !== undefined ||
-        scope !== undefined ||
-        getRoleKey(principal) === ROLE_KEYS.CUSTOMER) {
-        return canAccessOwner(principal, ownerUserId, {
-            permission,
-            scope,
-            operation,
-            action
-        });
+    const roleKey = getRoleKey(principal);
+    if (roleKey === ROLE_KEYS.ADMIN) {
+        return true;
     }
 
-    return true;
+    // Customer and Employee access is always scope checked. For list calls,
+    // an Employee scope may itself constrain the query to one owner or all.
+    return canAccessOwner(principal, ownerUserId, {
+        permission,
+        scope,
+        operation,
+        action
+    });
 };
 
 module.exports = {
@@ -210,6 +290,7 @@ module.exports = {
     isAdminOnlyAction,
     isAdminOnlyOperation,
     canPerformAdminOnlyAction,
+    createTrustedEmployeeScope,
     canAccessOwner,
     canAccess
 };
