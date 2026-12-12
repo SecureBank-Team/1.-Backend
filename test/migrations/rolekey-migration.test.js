@@ -139,7 +139,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1)"),
         "reference number key is a unique constraint in the baseline DDL");
     assert.match(baselineEquivalence, /KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
+    assert.match(baselineEquivalence, /e\.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK\[_\]\[_\]%'/);
+    assert.match(baselineEquivalence, /e\.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ\[_\]\[_\]%'/);
+    assert.match(baselineEquivalence, /a\.IsPrimaryKey=e\.IsPrimaryKey AND a\.IsUniqueConstraint=e\.IsUniqueConstraint AND a\.IsUnique=e\.IsUnique/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
     assert.match(baselineEquivalence, /e\.DefaultName/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)=CONVERT\(varbinary\(256\),e\.FkName\)/);
@@ -319,6 +321,20 @@ test("baseline equivalence normalizes catalog and manifest string comparisons", 
     assert.match(baselineEquivalence, /a\.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /a\.IncludeColumns,N''\) COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /fk\.name COLLATE DATABASE_DEFAULT FkName/);
+    assert.match(baselineEquivalence, /fk\.delete_referential_action_desc COLLATE DATABASE_DEFAULT DeleteAction/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(a\.DefaultExpression\)\)\)/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(a\.Definition\)\)\)/);
+});
+
+test("baseline equivalence detects duplicate structural candidates and unexpected indexes", () => {
+    assert.match(baselineEquivalence, /FROM ActualIndexes a WHERE NOT EXISTS\(SELECT 1 FROM @ExpectedIndexes e/);
+    assert.match(baselineEquivalence, /a\.IsPrimaryKey=e\.IsPrimaryKey AND a\.IsUniqueConstraint=e\.IsUniqueConstraint/);
+    assert.match(baselineEquivalence, /a\.KeyColumns COLLATE DATABASE_DEFAULT=e\.KeyColumns COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
+    assert.match(baselineEquivalence, /FULL JOIN \(SELECT t\.name TableName FROM sys\.tables/);
+    assert.match(baselineEquivalence, /EXTRA TABLE/);
+    assert.match(baselineEquivalence, /EXTRA TRIGGER/);
 });
 
 const server = process.env.ROLEKEY_TEST_SQL_SERVER || "";

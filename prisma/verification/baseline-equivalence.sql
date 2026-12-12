@@ -220,15 +220,28 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABAS
 INSERT INTO @Mismatches
 SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),N'<exact name and baseline structure>',
        CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
-FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName)
+FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
+      (CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
+       ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+        (a.IsPrimaryKey=e.IsPrimaryKey AND a.IsUniqueConstraint=e.IsUniqueConstraint AND a.IsUnique=e.IsUnique AND
+         a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))
 WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
       a.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT OR
       a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
-      a.FilterDefinition IS NOT NULL OR a.[FillFactor]<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0
+      a.FilterDefinition IS NOT NULL OR a.[FillFactor]<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0 OR
+      (SELECT COUNT_BIG(*) FROM ActualIndexes x WHERE x.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
+       (CONVERT(varbinary(256),x.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
+        ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+         x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
+         x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))<>1
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)
-FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName));
+FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
+      (CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
+       ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
+        a.IsPrimaryKey=e.IsPrimaryKey AND a.IsUniqueConstraint=e.IsUniqueConstraint AND a.IsUnique=e.IsUnique AND
+        a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)));
 
 /* Foreign keys: exact names, dbo endpoints, ordered mappings, actions, and enforcement state. */
 ;WITH ActualFks AS (
