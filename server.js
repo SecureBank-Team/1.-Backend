@@ -4,7 +4,7 @@ const cors = require("cors");
 require("dotenv").config();
 
 const prisma = require("./config/prisma");
-const { requestContextMiddleware } = require("./src/utils/request-context");
+const { requestContextMiddleware, logRequestError } = require("./src/utils/request-context");
 
 const usersRoutes = require("./src/features/users/users.routes");
 const authRoutes = require("./src/features/auth/auth.routes");
@@ -89,7 +89,7 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-    console.error("Server Error:", error.message);
+    logRequestError("Server Error", error);
 
     if (res.headersSent) {
         return next(error);
