@@ -5,7 +5,6 @@ const { Prisma } = require("@prisma/client");
 const DEFAULT_MAX_TRANSACTION_AMOUNT = "50000";
 const DEFAULT_MAX_DAILY_OUTFLOW = "100000";
 
-const OUTFLOW_TRANSACTION_TYPES = Object.freeze(["Withdrawal", "Transfer"]);
 const AMOUNT_PATTERN = /^\d+(\.\d{1,4})?$/;
 
 const createError = (message, statusCode) => {
@@ -53,36 +52,6 @@ const assertWithinTransactionLimit = (amount) => {
     if (new Prisma.Decimal(amount).greaterThan(maxTransactionAmount)) {
         throw createError(
             `Amount exceeds the per-transaction limit of ${maxTransactionAmount.toString()}`,
-            409
-        );
-    }
-};
-
-// Sums what the user has already moved out today: withdrawals and outgoing
-// transfers from accounts they own.
-const sumDailyOutflow = async (tx, userId, since) => {
-    const result = await tx.transactions.aggregate({
-        _sum: { Amount: true },
-        where: {
-            TransactionType: { in: [...OUTFLOW_TRANSACTION_TYPES] },
-            CreatedAt: { gte: since },
-            Accounts_Transactions_FromAccountIDToAccounts: {
-                is: { UserID: Number(userId) }
-            }
-        }
-    });
-
-    return new Prisma.Decimal(result?._sum?.Amount ?? 0);
-};
-
-const assertDailyOutflowAllowed = async (tx, userId, amount) => {
-    const { maxDailyOutflow } = getLimits();
-    const movedToday = await sumDailyOutflow(tx, userId, startOfUtcDay());
-    const total = movedToday.plus(new Prisma.Decimal(amount));
-
-    if (total.greaterThan(maxDailyOutflow)) {
-        throw createError(
-            `Daily outflow limit of ${maxDailyOutflow.toString()} would be exceeded`,
             409
         );
     }
@@ -161,7 +130,5 @@ module.exports = {
     startOfUtcDay,
     ensureDailyOutflowCounter,
     reserveDailyOutflow,
-    sumDailyOutflow,
-    assertWithinTransactionLimit,
-    assertDailyOutflowAllowed
+    assertWithinTransactionLimit
 };
