@@ -4,6 +4,7 @@ const defaultBcrypt = require("bcrypt");
 const defaultJwt = require("jsonwebtoken");
 const defaultCrypto = require("crypto");
 const defaultAuthRepository = require("./auth.repository");
+const SUPPORTED_ROLE_KEYS = new Set(["ADMIN", "CUSTOMER", "AUDITOR"]);
 
 const createAuthService = (dependencies = {}) => {
 const prisma = dependencies.prisma || defaultPrisma;
@@ -31,6 +32,21 @@ const createError = (message, statusCode) => {
     error.statusCode = statusCode;
     return error;
 };
+
+const hasSupportedPrincipal = (principal) => Boolean(
+    principal &&
+    principal.IsActive === true &&
+    Number.isSafeInteger(principal.UserID) &&
+    principal.UserID > 0 &&
+    typeof principal.RoleKey === "string" &&
+    principal.RoleKey === principal.RoleKey.trim() &&
+    SUPPORTED_ROLE_KEYS.has(principal.RoleKey) &&
+    principal.matchingRoleCount === 1 &&
+    Array.isArray(principal.permissions) &&
+    principal.permissions.every((permission) =>
+        typeof permission === "string" && Boolean(permission.trim())
+    )
+);
 
 // =====================================
 // Validate Token Configuration
@@ -378,6 +394,11 @@ const login = async ({ Email, Password }) => {
         );
     }
 
+    const currentPrincipal = await authRepository.findAuthenticatedPrincipalByUserId(user.UserID);
+    if (!hasSupportedPrincipal(currentPrincipal)) {
+        throw createError("User role is unavailable", 403);
+    }
+
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken(user);
 
@@ -470,13 +491,13 @@ const refreshAccessToken = async (refreshToken) => {
         );
     }
 
-    const user = await authRepository.findUserById(
+    const user = await authRepository.findAuthenticatedPrincipalByUserId(
         decoded.UserID
     );
 
-    if (!user || !user.IsActive) {
+    if (!hasSupportedPrincipal(user)) {
         throw createError(
-            "User not found or inactive",
+            "User account or role is unavailable",
             403
         );
     }

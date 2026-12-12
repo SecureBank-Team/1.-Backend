@@ -128,6 +128,7 @@ test("rejects missing, inactive, malformed, unsupported, and ambiguous principal
     const invalidPrincipals = [
         null,
         principal({ IsActive: false }),
+        principal({ IsActive: "true" }),
         principal({ RoleKey: null }),
         principal({ RoleKey: "" }),
         principal({ RoleKey: " customer " }),

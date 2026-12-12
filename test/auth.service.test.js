@@ -32,6 +32,9 @@ const makeHarness = (overrides = {}) => {
         findRolesByNormalizedName: async () => [{ RoleID: 734, RoleName: "Customer" }],
         findUserByEmail: async () => user,
         findUserById: async () => user,
+        findAuthenticatedPrincipalByUserId: async () => ({
+            ...user, RoleKey: "CUSTOMER", permissions: ["ViewAccounts"], matchingRoleCount: 1
+        }),
         createRefreshToken: async (data) => { calls.createdRefreshTokens.push(data); },
         findRefreshTokenByHash: async () => ({
             UserID: user.UserID,
@@ -148,6 +151,24 @@ test("new access tokens omit role claims while login response retains RoleID", a
     assert.equal(result.user.RoleID, user.RoleID);
 });
 
+test("login refuses to issue tokens for unsupported or ambiguous current roles", async () => {
+    setSecrets();
+    for (const currentPrincipal of [
+        { ...user, RoleKey: "EMPLOYEE", permissions: [], matchingRoleCount: 1, IsActive: true },
+        { ...user, RoleKey: "CUSTOMER", permissions: [], matchingRoleCount: 2, IsActive: true },
+        { ...user, RoleKey: "CUSTOMER", permissions: [], matchingRoleCount: 1, IsActive: "true" },
+        null
+    ]) {
+        const harness = makeHarness({
+            authRepository: { findAuthenticatedPrincipalByUserId: async () => currentPrincipal }
+        });
+        await assert.rejects(harness.service.login({ Email: user.Email, Password: "password-123" }), {
+            statusCode: 403
+        });
+        assert.equal(harness.calls.createdRefreshTokens.length, 0);
+    }
+});
+
 test("refresh validates and rotates the stored hashed token without role claims", async () => {
     setSecrets();
     const { service, calls } = makeHarness();
@@ -194,6 +215,16 @@ test("refresh rejects invalid, expired, revoked, mismatched, and rejected-rotati
         const harness = makeHarness({ authRepository: { findRefreshTokenByHash: async () => stored } });
         await assert.rejects(harness.service.refreshAccessToken(refresh), { statusCode: 401 });
     }
+
+    const unsupported = makeHarness({
+        authRepository: {
+            findAuthenticatedPrincipalByUserId: async () => ({
+                ...user, RoleKey: "EMPLOYEE", permissions: [], matchingRoleCount: 1, IsActive: true
+            })
+        }
+    });
+    await assert.rejects(unsupported.service.refreshAccessToken(refresh), { statusCode: 403 });
+    assert.equal(unsupported.calls.rotations.length, 0);
 
     const rejected = makeHarness({
         authRepository: {

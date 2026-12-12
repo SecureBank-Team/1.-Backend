@@ -7,7 +7,7 @@ const invalidToken = (res, message = "Invalid access token") =>
     res.status(401).json({ success: false, message });
 
 const isValidPrincipal = (principal) => {
-    if (!principal || typeof principal !== "object" || !principal.IsActive) return false;
+    if (!principal || typeof principal !== "object" || principal.IsActive !== true) return false;
     if (!Number.isSafeInteger(principal.UserID) || principal.UserID <= 0) return false;
     if (typeof principal.RoleKey !== "string" ||
         principal.RoleKey !== principal.RoleKey.trim() ||
