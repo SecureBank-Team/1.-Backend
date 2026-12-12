@@ -13,6 +13,10 @@ const ACCESS_TOKEN_LIFETIME = "5m";
 const REFRESH_TOKEN_LIFETIME = "7d";
 const REFRESH_TOKEN_DAYS = 7;
 
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const ACCOUNT_LOCKOUT_MS = 15 * 60 * 1000;
+
 // =====================================
 // Common Error Helper
 // =====================================
@@ -130,12 +134,101 @@ const recordLoginAttempt = async (userId, email, isSuccessful) => {
             email,
             isSuccessful
         });
+
+        return true;
     } catch (error) {
         console.error(
             "Login attempt recording failed:",
             error.message
         );
+
+        return false;
     }
+};
+
+// =====================================
+// Check Account Lockout
+// =====================================
+const getAccountLockStatus = async (email) => {
+    const latestFailedAttempt =
+        await authRepository.findLatestFailedLoginAttempt(email);
+
+    if (!latestFailedAttempt) {
+        return {
+            isLocked: false,
+            remainingMs: 0
+        };
+    }
+
+    const now = Date.now();
+
+    const latestAttemptTime = new Date(
+        latestFailedAttempt.AttemptTime
+    ).getTime();
+
+    const lockoutEndsAt =
+        latestAttemptTime + ACCOUNT_LOCKOUT_MS;
+
+    if (now >= lockoutEndsAt) {
+        return {
+            isLocked: false,
+            remainingMs: 0
+        };
+    }
+
+    const windowStart = new Date(
+        now - LOGIN_ATTEMPT_WINDOW_MS
+    );
+
+    const failedAttempts =
+        await authRepository.countFailedLoginAttempts(
+            email,
+            windowStart
+        );
+
+    if (failedAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+        return {
+            isLocked: true,
+            remainingMs: lockoutEndsAt - now
+        };
+    }
+
+    return {
+        isLocked: false,
+        remainingMs: 0
+    };
+};
+
+// =====================================
+// Check If Login Is Allowed
+// =====================================
+const checkLoginLockout = async (email) => {
+    const lockStatus = await getAccountLockStatus(email);
+
+    if (lockStatus.isLocked) {
+        const remainingMinutes = Math.ceil(
+            lockStatus.remainingMs / 60000
+        );
+
+        throw createError(
+            `Account temporarily locked. Try again in ${remainingMinutes} minute(s).`,
+            423
+        );
+    }
+};
+
+// =====================================
+// Handle Failed Login
+// =====================================
+const handleFailedLogin = async (userId, email) => {
+    await recordLoginAttempt(userId, email, false);
+
+    await checkLoginLockout(email);
+
+    throw createError(
+        "Invalid email or password",
+        401
+    );
 };
 
 // =====================================
@@ -152,7 +245,10 @@ const register = async ({
         !FullName.trim() ||
         FullName.trim().length > 100
     ) {
-        throw createError("FullName is required and must not exceed 100 characters", 400);
+        throw createError(
+            "FullName is required and must not exceed 100 characters",
+            400
+        );
     }
 
     const normalizedEmail = normalizeEmail(Email);
@@ -222,23 +318,23 @@ const login = async ({ Email, Password }) => {
         !Password ||
         Buffer.byteLength(Password, "utf8") > 72
     ) {
-        throw createError("Email or password is incorrect", 401);
+        throw createError(
+            "Email or password is incorrect",
+            401
+        );
     }
+
+    // Check whether the account is temporarily locked
+    await checkLoginLockout(normalizedEmail);
 
     const user = await authRepository.findUserByEmail(
         normalizedEmail
     );
 
     if (!user || !user.IsActive) {
-        await recordLoginAttempt(
+        await handleFailedLogin(
             user ? user.UserID : null,
-            normalizedEmail,
-            false
-        );
-
-        throw createError(
-            "Invalid email or password",
-            401
+            normalizedEmail
         );
     }
 
@@ -248,15 +344,9 @@ const login = async ({ Email, Password }) => {
     );
 
     if (!isPasswordValid) {
-        await recordLoginAttempt(
+        await handleFailedLogin(
             user.UserID,
-            normalizedEmail,
-            false
-        );
-
-        throw createError(
-            "Invalid email or password",
-            401
+            normalizedEmail
         );
     }
 
