@@ -8,6 +8,13 @@ BEGIN TRY
     IF SCHEMA_ID(N'dbo') IS NULL
         THROW 51000, 'RoleKey migration requires the dbo schema.', 1;
 
+    IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
+        THROW 51018, 'RoleKey migration requires the reviewed SQL Server database collation.', 1;
+
+    IF TRY_CONVERT(INT, SERVERPROPERTY('ProductMajorVersion')) < 14
+       OR (SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()) < 140
+        THROW 51019, 'RoleKey migration requires SQL Server 2017 or newer compatibility.', 1;
+
     IF OBJECT_ID(N'dbo._prisma_migrations', N'U') IS NULL
         THROW 51001, 'RoleKey migration requires the approved baseline to be adopted first.', 1;
 
@@ -29,8 +36,8 @@ BEGIN TRY
         THROW 51004, 'The target RoleKey index name already exists; inspect it manually.', 1;
 
     DECLARE @RoleMap TABLE (
-        NormalizedRoleName NVARCHAR(30) NOT NULL PRIMARY KEY,
-        RoleKey NVARCHAR(20) NOT NULL UNIQUE
+        NormalizedRoleName NVARCHAR(30) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY,
+        RoleKey NVARCHAR(20) COLLATE DATABASE_DEFAULT NOT NULL UNIQUE
     );
     INSERT INTO @RoleMap (NormalizedRoleName, RoleKey)
     VALUES (N'ADMIN', N'ADMIN'), (N'CUSTOMER', N'CUSTOMER'), (N'AUDITOR', N'AUDITOR');
@@ -54,7 +61,7 @@ BEGIN TRY
         THROW 51006, 'The existing Employee role row must be present exactly once and remain untouched.', 1;
 
     DECLARE @ExpectedPermissions TABLE (
-        PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY
+        PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY
     );
     INSERT INTO @ExpectedPermissions (PermissionName)
     VALUES
@@ -79,8 +86,8 @@ BEGIN TRY
         THROW 51008, 'Each reviewed permission name must match exactly one permission row.', 1;
 
     DECLARE @ExpectedBefore TABLE (
-        NormalizedRoleName NVARCHAR(30) NOT NULL,
-        PermissionName NVARCHAR(100) NOT NULL,
+        NormalizedRoleName NVARCHAR(30) COLLATE DATABASE_DEFAULT NOT NULL,
+        PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL,
         PRIMARY KEY (NormalizedRoleName, PermissionName)
     );
     INSERT INTO @ExpectedBefore (NormalizedRoleName, PermissionName)
@@ -123,7 +130,7 @@ BEGIN TRY
     )
         THROW 51009, 'Canonical or Employee permission assignments differ from the reviewed pre-migration inventory.', 1;
 
-    DECLARE @RolesBefore TABLE (RoleID INT NOT NULL PRIMARY KEY, RoleName NVARCHAR(30) NOT NULL);
+    DECLARE @RolesBefore TABLE (RoleID INT NOT NULL PRIMARY KEY, RoleName NVARCHAR(30) COLLATE DATABASE_DEFAULT NOT NULL);
     INSERT INTO @RolesBefore (RoleID, RoleName)
     SELECT RoleID, RoleName FROM dbo.Roles WITH (UPDLOCK, HOLDLOCK);
 
@@ -135,7 +142,7 @@ BEGIN TRY
     INSERT INTO @EmployeesBefore (EmployeeID, UserID)
     SELECT EmployeeID, UserID FROM dbo.Employees WITH (UPDLOCK, HOLDLOCK);
 
-    DECLARE @AdminPermissionsBefore TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    DECLARE @AdminPermissionsBefore TABLE (PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
     INSERT INTO @AdminPermissionsBefore (PermissionName)
     SELECT p.PermissionName
     FROM dbo.Roles AS r
@@ -145,7 +152,7 @@ BEGIN TRY
 
     DECLARE @UnmanagedPermissionsBefore TABLE (
         RoleID INT NOT NULL,
-        PermissionName NVARCHAR(100) NOT NULL,
+        PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL,
         PRIMARY KEY (RoleID, PermissionName)
     );
     INSERT INTO @UnmanagedPermissionsBefore (RoleID, PermissionName)
@@ -155,13 +162,13 @@ BEGIN TRY
     JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
     WHERE UPPER(LTRIM(RTRIM(r.RoleName))) NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR');
 
-    DECLARE @CustomerTarget TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    DECLARE @CustomerTarget TABLE (PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
     INSERT INTO @CustomerTarget (PermissionName)
     VALUES (N'ViewAccounts'), (N'CreateAccount'), (N'MakeDeposit'),
            (N'MakeWithdrawal'), (N'MakeTransfer'), (N'ViewTransactions'),
            (N'ManageBeneficiaries');
 
-    DECLARE @AuditorTarget TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    DECLARE @AuditorTarget TABLE (PermissionName NVARCHAR(100) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
     INSERT INTO @AuditorTarget (PermissionName)
     VALUES (N'ViewAccounts'), (N'ViewTransactions'), (N'ViewAuditLogs');
 

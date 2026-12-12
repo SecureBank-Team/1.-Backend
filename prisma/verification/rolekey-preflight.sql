@@ -3,6 +3,11 @@ SET NOCOUNT ON;
 /* Read-only gate. Run after the baseline was adopted and before RoleKey migration. */
 IF SCHEMA_ID(N'dbo') IS NULL
     THROW 51100, 'Preflight: dbo schema is unavailable.', 1;
+IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
+    THROW 51112, 'Preflight: database collation differs from the reviewed baseline.', 1;
+IF TRY_CONVERT(INT, SERVERPROPERTY('ProductMajorVersion')) < 14
+   OR (SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()) < 140
+    THROW 51113, 'Preflight: SQL Server version/compatibility is below the supported baseline.', 1;
 IF OBJECT_ID(N'dbo._prisma_migrations', N'U') IS NULL
     THROW 51101, 'Preflight: baseline migration history is unavailable.', 1;
 IF NOT EXISTS (

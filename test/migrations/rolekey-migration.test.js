@@ -233,6 +233,8 @@ test("SQL Server baseline creates the verified schema, including all seven check
         runSql(database, `
 IF (SELECT COUNT_BIG(*) FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo') <> 14
     THROW 51900, 'Baseline table count mismatch.', 1;
+IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
+    THROW 51905, 'Disposable database collation mismatch.', 1;
 IF (SELECT COUNT_BIG(*) FROM sys.check_constraints WHERE is_disabled=0 AND is_not_trusted=0) <> 7
     THROW 51901, 'Baseline CHECK constraint count mismatch.', 1;
 IF (SELECT COUNT_BIG(*) FROM sys.foreign_keys WHERE is_disabled=0 AND is_not_trusted=0) <> 15

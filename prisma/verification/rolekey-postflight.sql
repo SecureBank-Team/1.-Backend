@@ -1,6 +1,8 @@
 SET NOCOUNT ON;
 
 /* Read-only assertions and snapshots after RoleKey migration. */
+IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
+    THROW 51207, 'Postflight: database collation differs from the reviewed baseline.', 1;
 IF (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'ADMIN') <> 1
    OR (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'CUSTOMER') <> 1
    OR (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'AUDITOR') <> 1
