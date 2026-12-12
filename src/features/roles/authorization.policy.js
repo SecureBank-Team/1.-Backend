@@ -90,7 +90,8 @@ const canPerformAction = (principal, action) => {
         return READ_ACTIONS.has(action.trim().toLowerCase());
     }
 
-    return true;
+    const roleKey = getRoleKey(principal);
+    return roleKey === ROLE_KEYS.EMPLOYEE || roleKey === ROLE_KEYS.CUSTOMER;
 };
 
 const isAdminOnlyAction = (action) =>
