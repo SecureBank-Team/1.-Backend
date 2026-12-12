@@ -8,6 +8,7 @@ const {
 } = require("./transactions.service");
 
 const { serializeData } = require("../../utils/serialize");
+const { logRequestError } = require("../../utils/request-context");
 
 // =====================================
 // Helper: Handle Controller Errors
@@ -16,7 +17,7 @@ const handleError = (res, error, operation) => {
     const statusCode = error.statusCode || 500;
 
     if (statusCode === 500) {
-        console.error(`${operation} Error:`, error);
+        logRequestError(`${operation} Error`, error);
     }
 
     return res.status(statusCode).json({
