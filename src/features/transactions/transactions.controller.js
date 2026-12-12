@@ -56,7 +56,8 @@ const depositController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(201).json({
@@ -99,7 +100,8 @@ const withdrawController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(200).json({
@@ -159,7 +161,8 @@ const transferController = async (req, res) => {
             toAccountId,
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(200).json({
