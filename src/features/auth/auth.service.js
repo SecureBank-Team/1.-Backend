@@ -744,12 +744,14 @@ const requestPasswordReset = async ({ Email } = {}) => {
         .randomBytes(PASSWORD_RESET_TOKEN_BYTES)
         .toString("base64url");
 
+    const expiresAt = new Date(
+        Date.now() + PASSWORD_RESET_TOKEN_MINUTES * 60 * 1000
+    );
+
     await authRepository.createPasswordResetToken({
         UserID: user.UserID,
         TokenHash: hashToken(token),
-        ExpiresAt: new Date(
-            Date.now() + PASSWORD_RESET_TOKEN_MINUTES * 60 * 1000
-        )
+        ExpiresAt: expiresAt
     });
 
     await writeAuditLogSafely({
@@ -759,8 +761,10 @@ const requestPasswordReset = async ({ Email } = {}) => {
         details: "Password reset token issued"
     });
 
-    // The token is never logged and never returned in a response.
-    await deliverPasswordResetToken({ user, token });
+    // The token is never logged and never returned in a response. Delivery
+    // failures do not change the answer either, so the endpoint stays silent
+    // about which addresses exist.
+    await deliverPasswordResetToken({ user, token, expiresAt });
 
     return { message: PASSWORD_RESET_RESPONSE };
 };
