@@ -3,7 +3,7 @@ const usersRepository = require("./users.repository");
 const rolesRepository = require("../roles/roles.repository");
 const bcrypt = require("bcrypt");
 const { assertAccess } = require("../roles/authorization.guard");
-const { ROLE_KEYS } = require("../roles/authorization.policy");
+const { ROLE_KEYS } = require("../roles/role-keys");
 
 const checkOperation = (principal, operation, action) =>
     assertAccess(principal, { operation, action, permission: "ManageUsers" });

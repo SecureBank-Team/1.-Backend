@@ -2,7 +2,8 @@
 const prisma = require("../../../config/prisma");
 const { Prisma } = require("@prisma/client");
 const { assertAccess } = require("../roles/authorization.guard");
-const { isAdmin, getRoleKey, ROLE_KEYS } = require("../roles/authorization.policy");
+const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
+const { ROLE_KEYS } = require("../roles/role-keys");
 
 // =====================================
 // Helper: Create Error
