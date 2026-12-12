@@ -22,7 +22,7 @@ const handleError = (res, error) => {
 // =====================================
 const getAllAuditLogs = async (req, res) => {
     try {
-        const result = await auditLogsService.getAllAuditLogs(req.query);
+        const result = await auditLogsService.getAllAuditLogs(req.user, req.query);
 
         res.status(200).json({
             success: true,
@@ -39,7 +39,7 @@ const getAllAuditLogs = async (req, res) => {
 // =====================================
 const getAuditLogById = async (req, res) => {
     try {
-        const log = await auditLogsService.getAuditLogById(req.params.id);
+        const log = await auditLogsService.getAuditLogById(req.user, req.params.id);
 
         res.status(200).json({
             success: true,

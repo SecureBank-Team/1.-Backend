@@ -1,5 +1,6 @@
 
 const notificationsRepository = require("./notifications.repository");
+const { assertAdmin } = require("../roles/authorization.guard");
 
 // =====================================
 // Validate User ID
@@ -45,6 +46,7 @@ const validateNotificationId = (id) => {
 // Get All Notifications
 // =====================================
 const getAllNotifications = async (user, query) => {
+    assertAdmin(user);
     const userId = validateUserId(user);
 
     const page = Number(query.page || 1);
@@ -85,6 +87,7 @@ const getAllNotifications = async (user, query) => {
 // Get Notification By ID
 // =====================================
 const getNotificationById = async (id, user) => {
+    assertAdmin(user);
     const userId = validateUserId(user);
     const notificationId = validateNotificationId(id);
 
@@ -107,6 +110,7 @@ const getNotificationById = async (id, user) => {
 // Mark Notification As Read
 // =====================================
 const markNotificationAsRead = async (id, user) => {
+    assertAdmin(user);
     const userId = validateUserId(user);
     const notificationId = validateNotificationId(id);
 
@@ -141,6 +145,7 @@ const markNotificationAsRead = async (id, user) => {
 // Mark All Notifications As Read
 // =====================================
 const markAllNotificationsAsRead = async (user) => {
+    assertAdmin(user);
     const userId = validateUserId(user);
 
     const result = await notificationsRepository.markAllAsRead(userId);

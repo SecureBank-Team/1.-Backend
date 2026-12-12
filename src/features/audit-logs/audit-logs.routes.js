@@ -5,7 +5,7 @@ const router = express.Router();
 const auditLogsController = require("./audit-logs.controller");
 
 const { authenticateToken } = require("../auth/auth.middleware");
-const { authorizePermission } = require("../roles/roles.middleware");
+const { authorizeOperation } = require("../roles/roles.middleware");
 
 // =====================================
 // Authentication
@@ -13,15 +13,18 @@ const { authorizePermission } = require("../roles/roles.middleware");
 router.use(authenticateToken);
 
 // =====================================
-// View Audit Logs
-// Admin Permission Only
-// =====================================
-router.use(authorizePermission("ViewAuditLogs"));
-
 // Get All Audit Logs
-router.get("/", auditLogsController.getAllAuditLogs);
+router.get(
+    "/",
+    authorizeOperation({ operation: "audit-logs:list", action: "list", permission: "ViewAuditLogs" }),
+    auditLogsController.getAllAuditLogs
+);
 
 // Get Audit Log By ID
-router.get("/:id", auditLogsController.getAuditLogById);
+router.get(
+    "/:id",
+    authorizeOperation({ operation: "audit-logs:get", action: "read", permission: "ViewAuditLogs" }),
+    auditLogsController.getAuditLogById
+);
 
 module.exports = router;

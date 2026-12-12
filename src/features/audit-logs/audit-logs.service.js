@@ -1,5 +1,6 @@
 
 const auditLogsRepository = require("./audit-logs.repository");
+const { assertAccess } = require("../roles/authorization.guard");
 
 // =====================================
 // Validate Log ID
@@ -29,7 +30,8 @@ const validateLogId = (id) => {
 // =====================================
 // Get All Audit Logs
 // =====================================
-const getAllAuditLogs = async (query) => {
+const getAllAuditLogs = async (principal, query) => {
+    assertAccess(principal, { operation: "audit-logs:list", action: "list", permission: "ViewAuditLogs" });
     const page = Number(query.page || 1);
     const limit = Number(query.limit || 20);
 
@@ -111,7 +113,8 @@ const getAllAuditLogs = async (query) => {
 // =====================================
 // Get Audit Log By ID
 // =====================================
-const getAuditLogById = async (id) => {
+const getAuditLogById = async (principal, id) => {
+    assertAccess(principal, { operation: "audit-logs:get", action: "read", permission: "ViewAuditLogs" });
     const logId = validateLogId(id);
 
     const log = await auditLogsRepository.findAuditLogById(logId);
