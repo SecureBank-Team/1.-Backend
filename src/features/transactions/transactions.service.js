@@ -424,23 +424,46 @@ const transfer = async (
             }
         });
 
-        // 14. Get updated accounts
+        // 14. Re-read both accounts with an explicit field allowlist.
+        // The recipient's balance and UserID must never leave this response:
+        // the sender only needs to know which account was credited.
         const updatedSender = await tx.accounts.findUnique({
             where: {
                 AccountID: normalizedFromAccountId
+            },
+            select: {
+                AccountID: true,
+                AccountNumber: true,
+                Balance: true,
+                CurrencyCode: true,
+                AccountStatus: true
             }
         });
 
         const updatedReceiver = await tx.accounts.findUnique({
             where: {
                 AccountID: normalizedToAccountId
+            },
+            select: {
+                AccountID: true,
+                AccountNumber: true,
+                AccountStatus: true
             }
         });
 
+        // 15. Build the response from an explicit allowlist
         return {
             sender: updatedSender,
             receiver: updatedReceiver,
-            transaction
+            transaction: {
+                TransactionID: transaction.TransactionID,
+                ReferenceNumber: transaction.ReferenceNumber,
+                TransactionType: transaction.TransactionType,
+                TransactionStatus: transaction.TransactionStatus,
+                Amount: transaction.Amount,
+                Description: transaction.Description,
+                CreatedAt: transaction.CreatedAt
+            }
         };
     });
 };
