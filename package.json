@@ -17,7 +17,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@prisma/client": "^6.19.3",
+    "@prisma/client": "6.19.3",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
@@ -32,6 +32,6 @@
     "@prisma/engines@6.19.3": true
   },
   "devDependencies": {
-    "prisma": "^6.19.3"
+    "prisma": "6.19.3"
   }
 }
