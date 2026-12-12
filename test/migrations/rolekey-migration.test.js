@@ -16,12 +16,14 @@ const roleKeyMigrationPath = path.join(
 );
 const preflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-preflight.sql");
 const postflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-postflight.sql");
+const rollbackPath = path.join(projectRoot, "prisma", "verification", "rolekey-rollback.sql");
 
 const schema = fs.readFileSync(schemaPath, "utf8");
 const baseline = fs.readFileSync(baselinePath, "utf8");
 const migration = fs.readFileSync(roleKeyMigrationPath, "utf8");
 const preflight = fs.readFileSync(preflightPath, "utf8");
 const postflight = fs.readFileSync(postflightPath, "utf8");
+const rollback = fs.readFileSync(rollbackPath, "utf8");
 
 const expectedCheckNames = [
     "CK_Accounts_Balance",
@@ -82,6 +84,27 @@ test("baseline preserves every reviewed CHECK constraint as trusted SQL", () => 
         assert.match(baseline, new RegExp(`WITH CHECK ADD CONSTRAINT \\[${name}\\]`));
     }
     assert.equal((baseline.match(/WITH CHECK ADD CONSTRAINT/g) || []).length, 7);
+});
+
+test("baseline is an empty-database initializer and adoption uses Prisma resolution", () => {
+    assert.equal((baseline.match(/CREATE TABLE \[dbo\]\./g) || []).length, 14);
+    assert.match(baseline, /BEGIN TRAN/);
+    assert.match(baseline, /BEGIN CATCH[\s\S]*ROLLBACK TRAN/);
+    assert.doesNotMatch(baseline, /IF\s+OBJECT_ID\([^\n]+\)\s+IS\s+NULL[\s\S]*CREATE TABLE/i);
+    assert.doesNotMatch(migration, /INSERT\s+INTO\s+dbo\._prisma_migrations/i);
+});
+
+test("rollback restores the exact reviewed pre-migration assignments transactionally", () => {
+    assert.match(rollback, /SET XACT_ABORT ON/);
+    assert.match(rollback, /SET TRANSACTION ISOLATION LEVEL SERIALIZABLE/);
+    assert.match(rollback, /BEGIN TRY[\s\S]*BEGIN TRANSACTION/);
+    assert.match(rollback, /BEGIN CATCH[\s\S]*ROLLBACK TRANSACTION[\s\S]*THROW/);
+    assert.match(rollback, /DROP INDEX UX_Roles_RoleKey_NonNull ON dbo\.Roles/);
+    assert.match(rollback, /ALTER TABLE dbo\.Roles DROP COLUMN RoleKey/);
+    assert.match(rollback, /\(N'CUSTOMER',N'CreateAccount'\)/);
+    assert.match(rollback, /INSERT INTO @AuditorBefore VALUES \(N'CreateAccount'\),\(N'ViewAccounts'\)/);
+    assert.doesNotMatch(rollback, /DELETE\s+FROM\s+dbo\.(?!RolePermissions)|UPDATE\s+dbo\.(?!RolePermissions)/i);
+    assert.doesNotMatch(rollback, /DELETE\s+FROM\s+dbo\.RolePermissions\s*;/i);
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
@@ -164,7 +187,6 @@ async function withDisposableDatabase(callback, { seed = true } = {}) {
     try {
         runFile(database, baselinePath);
         if (seed) {
-            runSql(database, `CREATE TABLE dbo._prisma_migrations (migration_name nvarchar(255) NOT NULL, finished_at datetime2 NULL, rolled_back_at datetime2 NULL); INSERT INTO dbo._prisma_migrations (migration_name, finished_at) VALUES (N'0_baseline', SYSUTCDATETIME());`);
             seedFixture(database);
         }
         await callback(database);

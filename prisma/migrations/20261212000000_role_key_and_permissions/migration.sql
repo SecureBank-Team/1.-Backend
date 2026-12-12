@@ -15,9 +15,6 @@ BEGIN TRY
        OR (SELECT compatibility_level FROM sys.databases WHERE database_id = DB_ID()) < 140
         THROW 51019, 'RoleKey migration requires SQL Server 2017 or newer compatibility.', 1;
 
-    IF OBJECT_ID(N'dbo._prisma_migrations', N'U') IS NULL
-        THROW 51001, 'RoleKey migration requires the approved baseline to be adopted first.', 1;
-
     IF OBJECT_ID(N'dbo.Roles', N'U') IS NULL
        OR OBJECT_ID(N'dbo.Permissions', N'U') IS NULL
        OR OBJECT_ID(N'dbo.RolePermissions', N'U') IS NULL

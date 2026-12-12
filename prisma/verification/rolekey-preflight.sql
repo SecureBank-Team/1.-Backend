@@ -1,6 +1,6 @@
 SET NOCOUNT ON;
 
-/* Read-only gate. Run after the baseline was adopted and before RoleKey migration. */
+/* Read-only gate. Run after Prisma baseline resolution and before RoleKey migration. */
 IF SCHEMA_ID(N'dbo') IS NULL
     THROW 51100, 'Preflight: dbo schema is unavailable.', 1;
 IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
