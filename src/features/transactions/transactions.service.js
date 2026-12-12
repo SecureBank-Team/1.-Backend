@@ -5,6 +5,10 @@ const { assertAccess } = require("../roles/authorization.guard");
 const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
 const { ROLE_KEYS } = require("../roles/role-keys");
 const { AUDIT_ACTIONS, writeAuditLog } = require("../audit-logs/audit-log.writer");
+const {
+    assertWithinTransactionLimit,
+    assertDailyOutflowAllowed
+} = require("./transaction-limits");
 
 // =====================================
 // Helper: Create Error
@@ -228,6 +232,9 @@ const deposit = async (
                 throw createError("Account is not active", 409);
             }
 
+            // Limits are enforced before any money moves
+            assertWithinTransactionLimit(depositAmount);
+
             // 4. Update balance only if account is still active
             const updateResult = await tx.accounts.updateMany({
                 where: {
@@ -340,6 +347,10 @@ const withdraw = async (
             ) {
                 throw createError("Insufficient balance", 409);
             }
+
+            // Limits are enforced before any money moves
+            assertWithinTransactionLimit(withdrawalAmount);
+            await assertDailyOutflowAllowed(tx, requester.userId, withdrawalAmount);
 
             // 5. Atomically deduct balance
             // The balance condition prevents concurrent overdrafts
@@ -495,6 +506,10 @@ const transfer = async (
             ) {
                 throw createError("Insufficient balance", 409);
             }
+
+            // Limits are enforced before any money moves
+            assertWithinTransactionLimit(transferAmount);
+            await assertDailyOutflowAllowed(tx, requester.userId, transferAmount);
 
             // 10. Deduct from sender atomically
             const senderUpdate = await tx.accounts.updateMany({
