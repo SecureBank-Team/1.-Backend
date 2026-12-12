@@ -14,6 +14,8 @@ IF NOT EXISTS (
     THROW 51102, 'Preflight: baseline is not recorded as applied.', 1;
 IF COL_LENGTH(N'dbo.Roles', N'RoleKey') IS NOT NULL
     THROW 51103, 'Preflight: RoleKey already exists; stop for manual review.', 1;
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_Roles_RoleKey_NonNull')
+    THROW 51111, 'Preflight: the target RoleKey index already exists; stop for manual review.', 1;
 
 IF EXISTS (
     SELECT expected.RoleName
