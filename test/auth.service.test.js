@@ -17,7 +17,7 @@ const user = {
 };
 
 const makeHarness = (overrides = {}) => {
-    const calls = { createdUsers: [], createdRefreshTokens: [], rotations: [], revocations: [] };
+    const calls = { createdUsers: [], createdRefreshTokens: [], rotations: [], revocations: [], familyRevocations: [] };
     const prisma = {
         users: {
             create: async ({ data, select }) => {
@@ -45,6 +45,10 @@ const makeHarness = (overrides = {}) => {
         revokeRefreshToken: async (hash, userId) => {
             calls.revocations.push({ hash, userId });
             return { count: 1 };
+        },
+        revokeAllRefreshTokensForUser: async (userId) => {
+            calls.familyRevocations.push(userId);
+            return { count: 2 };
         },
         createLoginAttempt: async () => {},
         ...overrides.authRepository
