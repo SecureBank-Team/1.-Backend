@@ -154,6 +154,7 @@ model Users {
   LoginAttempts LoginAttempts[]
   Notifications Notifications[]
   RefreshTokens RefreshTokens[]
+  PasswordResetTokens PasswordResetTokens[]
   Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
 }
 
@@ -165,6 +166,19 @@ model RefreshTokens {
   CreatedAt           DateTime  @default(dbgenerated("sysdatetime()"))
   RevokedAt           DateTime?
   ReplacedByTokenHash String?   @db.VarChar(64)
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([UserID])
+}
+
+model PasswordResetTokens {
+  ResetTokenID BigInt    @id @default(autoincrement())
+  UserID       Int
+  TokenHash    String    @unique @db.VarChar(64)
+  ExpiresAt    DateTime
+  CreatedAt    DateTime  @default(dbgenerated("sysdatetime()"))
+  UsedAt       DateTime?
 
   Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
 
