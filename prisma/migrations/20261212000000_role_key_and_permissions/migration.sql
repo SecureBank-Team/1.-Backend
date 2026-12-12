@@ -1,0 +1,333 @@
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF SCHEMA_ID(N'dbo') IS NULL
+        THROW 51000, 'RoleKey migration requires the dbo schema.', 1;
+
+    IF OBJECT_ID(N'dbo._prisma_migrations', N'U') IS NULL
+        THROW 51001, 'RoleKey migration requires the approved baseline to be adopted first.', 1;
+
+    IF OBJECT_ID(N'dbo.Roles', N'U') IS NULL
+       OR OBJECT_ID(N'dbo.Permissions', N'U') IS NULL
+       OR OBJECT_ID(N'dbo.RolePermissions', N'U') IS NULL
+       OR OBJECT_ID(N'dbo.Users', N'U') IS NULL
+       OR OBJECT_ID(N'dbo.Employees', N'U') IS NULL
+        THROW 51002, 'RoleKey migration is missing a required dbo table.', 1;
+
+    IF COL_LENGTH(N'dbo.Roles', N'RoleKey') IS NOT NULL
+        THROW 51003, 'RoleKey already exists; inspect and reconcile it manually before retrying.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM sys.indexes AS i
+        WHERE i.name = N'UX_Roles_RoleKey_NonNull'
+    )
+        THROW 51004, 'The target RoleKey index name already exists; inspect it manually.', 1;
+
+    DECLARE @RoleMap TABLE (
+        NormalizedRoleName NVARCHAR(30) NOT NULL PRIMARY KEY,
+        RoleKey NVARCHAR(20) NOT NULL UNIQUE
+    );
+    INSERT INTO @RoleMap (NormalizedRoleName, RoleKey)
+    VALUES (N'ADMIN', N'ADMIN'), (N'CUSTOMER', N'CUSTOMER'), (N'AUDITOR', N'AUDITOR');
+
+    IF EXISTS (
+        SELECT m.NormalizedRoleName
+        FROM @RoleMap AS m
+        WHERE (
+            SELECT COUNT_BIG(*)
+            FROM dbo.Roles AS r WITH (UPDLOCK, HOLDLOCK)
+            WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = m.NormalizedRoleName
+        ) <> 1
+    )
+        THROW 51005, 'Each canonical role name must match exactly one existing role.', 1;
+
+    IF (
+        SELECT COUNT_BIG(*)
+        FROM dbo.Roles AS r WITH (UPDLOCK, HOLDLOCK)
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'EMPLOYEE'
+    ) <> 1
+        THROW 51006, 'The existing Employee role row must be present exactly once and remain untouched.', 1;
+
+    DECLARE @ExpectedPermissions TABLE (
+        PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY
+    );
+    INSERT INTO @ExpectedPermissions (PermissionName)
+    VALUES
+        (N'ViewAccounts'), (N'CreateAccount'), (N'UpdateAccount'),
+        (N'FreezeAccount'), (N'ViewTransactions'), (N'MakeDeposit'),
+        (N'MakeWithdrawal'), (N'MakeTransfer'), (N'ManageUsers'),
+        (N'ManageEmployees'), (N'ViewAuditLogs'), (N'ManageBeneficiaries'),
+        (N'ManageAccountTypes'), (N'CloseAccount'), (N'ManageRoles');
+
+    IF (SELECT COUNT_BIG(*) FROM dbo.Permissions WITH (UPDLOCK, HOLDLOCK)) <> 15
+        THROW 51007, 'The permission inventory changed from the reviewed 15-permission baseline.', 1;
+
+    IF EXISTS (
+        SELECT e.PermissionName
+        FROM @ExpectedPermissions AS e
+        WHERE (
+            SELECT COUNT_BIG(*)
+            FROM dbo.Permissions AS p WITH (UPDLOCK, HOLDLOCK)
+            WHERE UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(e.PermissionName)
+        ) <> 1
+    )
+        THROW 51008, 'Each reviewed permission name must match exactly one permission row.', 1;
+
+    DECLARE @ExpectedBefore TABLE (
+        NormalizedRoleName NVARCHAR(30) NOT NULL,
+        PermissionName NVARCHAR(100) NOT NULL,
+        PRIMARY KEY (NormalizedRoleName, PermissionName)
+    );
+    INSERT INTO @ExpectedBefore (NormalizedRoleName, PermissionName)
+    VALUES
+        (N'ADMIN', N'ViewAccounts'), (N'ADMIN', N'CreateAccount'),
+        (N'ADMIN', N'UpdateAccount'), (N'ADMIN', N'FreezeAccount'),
+        (N'ADMIN', N'ViewTransactions'), (N'ADMIN', N'MakeDeposit'),
+        (N'ADMIN', N'MakeWithdrawal'), (N'ADMIN', N'MakeTransfer'),
+        (N'ADMIN', N'ManageUsers'), (N'ADMIN', N'ManageEmployees'),
+        (N'ADMIN', N'ViewAuditLogs'), (N'ADMIN', N'ManageBeneficiaries'),
+        (N'ADMIN', N'ManageAccountTypes'), (N'ADMIN', N'CloseAccount'),
+        (N'ADMIN', N'ManageRoles'),
+        (N'EMPLOYEE', N'CreateAccount'), (N'EMPLOYEE', N'FreezeAccount'),
+        (N'EMPLOYEE', N'MakeDeposit'), (N'EMPLOYEE', N'MakeWithdrawal'),
+        (N'EMPLOYEE', N'UpdateAccount'), (N'EMPLOYEE', N'ViewAccounts'),
+        (N'EMPLOYEE', N'ViewTransactions'),
+        (N'CUSTOMER', N'MakeDeposit'), (N'CUSTOMER', N'MakeTransfer'),
+        (N'CUSTOMER', N'MakeWithdrawal'), (N'CUSTOMER', N'ManageBeneficiaries'),
+        (N'CUSTOMER', N'ViewAccounts'), (N'CUSTOMER', N'ViewTransactions'),
+        (N'AUDITOR', N'CreateAccount'), (N'AUDITOR', N'ViewAccounts');
+
+    IF EXISTS (
+        SELECT NormalizedRoleName, UPPER(LTRIM(RTRIM(PermissionName))) AS PermissionName
+        FROM @ExpectedBefore
+        EXCEPT
+        SELECT UPPER(LTRIM(RTRIM(r.RoleName))), UPPER(LTRIM(RTRIM(p.PermissionName)))
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) IN (N'ADMIN', N'EMPLOYEE', N'CUSTOMER', N'AUDITOR')
+    ) OR EXISTS (
+        SELECT UPPER(LTRIM(RTRIM(r.RoleName))), UPPER(LTRIM(RTRIM(p.PermissionName)))
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) IN (N'ADMIN', N'EMPLOYEE', N'CUSTOMER', N'AUDITOR')
+        EXCEPT
+        SELECT NormalizedRoleName, UPPER(LTRIM(RTRIM(PermissionName)))
+        FROM @ExpectedBefore
+    )
+        THROW 51009, 'Canonical or Employee permission assignments differ from the reviewed pre-migration inventory.', 1;
+
+    DECLARE @RolesBefore TABLE (RoleID INT NOT NULL PRIMARY KEY, RoleName NVARCHAR(30) NOT NULL);
+    INSERT INTO @RolesBefore (RoleID, RoleName)
+    SELECT RoleID, RoleName FROM dbo.Roles WITH (UPDLOCK, HOLDLOCK);
+
+    DECLARE @UsersBefore TABLE (UserID INT NOT NULL PRIMARY KEY, RoleID INT NOT NULL);
+    INSERT INTO @UsersBefore (UserID, RoleID)
+    SELECT UserID, RoleID FROM dbo.Users WITH (UPDLOCK, HOLDLOCK);
+
+    DECLARE @EmployeesBefore TABLE (EmployeeID INT NOT NULL PRIMARY KEY, UserID INT NOT NULL);
+    INSERT INTO @EmployeesBefore (EmployeeID, UserID)
+    SELECT EmployeeID, UserID FROM dbo.Employees WITH (UPDLOCK, HOLDLOCK);
+
+    DECLARE @AdminPermissionsBefore TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    INSERT INTO @AdminPermissionsBefore (PermissionName)
+    SELECT p.PermissionName
+    FROM dbo.Roles AS r
+    JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+    JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'ADMIN';
+
+    DECLARE @UnmanagedPermissionsBefore TABLE (
+        RoleID INT NOT NULL,
+        PermissionName NVARCHAR(100) NOT NULL,
+        PRIMARY KEY (RoleID, PermissionName)
+    );
+    INSERT INTO @UnmanagedPermissionsBefore (RoleID, PermissionName)
+    SELECT r.RoleID, p.PermissionName
+    FROM dbo.Roles AS r
+    JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+    JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR');
+
+    DECLARE @CustomerTarget TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    INSERT INTO @CustomerTarget (PermissionName)
+    VALUES (N'ViewAccounts'), (N'CreateAccount'), (N'MakeDeposit'),
+           (N'MakeWithdrawal'), (N'MakeTransfer'), (N'ViewTransactions'),
+           (N'ManageBeneficiaries');
+
+    DECLARE @AuditorTarget TABLE (PermissionName NVARCHAR(100) NOT NULL PRIMARY KEY);
+    INSERT INTO @AuditorTarget (PermissionName)
+    VALUES (N'ViewAccounts'), (N'ViewTransactions'), (N'ViewAuditLogs');
+
+    ALTER TABLE dbo.Roles ADD RoleKey NVARCHAR(20) NULL;
+
+    CREATE UNIQUE NONCLUSTERED INDEX UX_Roles_RoleKey_NonNull
+        ON dbo.Roles (RoleKey)
+        WHERE RoleKey IS NOT NULL;
+
+    UPDATE r
+    SET RoleKey = m.RoleKey
+    FROM dbo.Roles AS r
+    JOIN @RoleMap AS m
+      ON UPPER(LTRIM(RTRIM(r.RoleName))) = m.NormalizedRoleName;
+
+    IF @@ROWCOUNT <> 3
+        THROW 51010, 'RoleKey backfill did not update exactly the three canonical roles.', 1;
+
+    DELETE rp
+    FROM dbo.RolePermissions AS rp
+    JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+    WHERE r.RoleKey = N'CUSTOMER'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM @CustomerTarget AS target
+          JOIN dbo.Permissions AS p
+            ON UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(target.PermissionName)
+          WHERE p.PermissionID = rp.PermissionID
+      );
+
+    INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+    SELECT r.RoleID, p.PermissionID
+    FROM dbo.Roles AS r
+    CROSS JOIN @CustomerTarget AS target
+    JOIN dbo.Permissions AS p
+      ON UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(target.PermissionName)
+    WHERE r.RoleKey = N'CUSTOMER'
+      AND NOT EXISTS (
+          SELECT 1 FROM dbo.RolePermissions AS rp
+          WHERE rp.RoleID = r.RoleID AND rp.PermissionID = p.PermissionID
+      );
+
+    DELETE rp
+    FROM dbo.RolePermissions AS rp
+    JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+    WHERE r.RoleKey = N'AUDITOR'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM @AuditorTarget AS target
+          JOIN dbo.Permissions AS p
+            ON UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(target.PermissionName)
+          WHERE p.PermissionID = rp.PermissionID
+      );
+
+    INSERT INTO dbo.RolePermissions (RoleID, PermissionID)
+    SELECT r.RoleID, p.PermissionID
+    FROM dbo.Roles AS r
+    CROSS JOIN @AuditorTarget AS target
+    JOIN dbo.Permissions AS p
+      ON UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(target.PermissionName)
+    WHERE r.RoleKey = N'AUDITOR'
+      AND NOT EXISTS (
+          SELECT 1 FROM dbo.RolePermissions AS rp
+          WHERE rp.RoleID = r.RoleID AND rp.PermissionID = p.PermissionID
+      );
+
+    IF (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'ADMIN') <> 1
+       OR (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'CUSTOMER') <> 1
+       OR (SELECT COUNT_BIG(*) FROM dbo.Roles WHERE RoleKey = N'AUDITOR') <> 1
+       OR EXISTS (
+           SELECT 1 FROM dbo.Roles
+           WHERE RoleKey IS NOT NULL AND RoleKey NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR')
+       )
+        THROW 51011, 'RoleKey postcondition failed.', 1;
+
+    IF (SELECT COUNT_BIG(*) FROM dbo.RolePermissions AS rp
+        JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+        WHERE r.RoleKey = N'CUSTOMER') <> 7
+       OR EXISTS (
+           SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+           FROM dbo.RolePermissions AS rp
+           JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+           JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+           WHERE r.RoleKey = N'CUSTOMER'
+           EXCEPT SELECT UPPER(PermissionName) FROM @CustomerTarget
+       )
+       OR (SELECT COUNT_BIG(*) FROM dbo.RolePermissions AS rp
+           JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+           WHERE r.RoleKey = N'AUDITOR') <> 3
+       OR EXISTS (
+           SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+           FROM dbo.RolePermissions AS rp
+           JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
+           JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+           WHERE r.RoleKey = N'AUDITOR'
+           EXCEPT SELECT UPPER(PermissionName) FROM @AuditorTarget
+       )
+        THROW 51012, 'Customer or Auditor permission postcondition failed.', 1;
+
+    IF EXISTS (
+        SELECT PermissionName FROM @AdminPermissionsBefore
+        EXCEPT
+        SELECT p.PermissionName
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE r.RoleKey = N'ADMIN'
+    ) OR EXISTS (
+        SELECT p.PermissionName
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE r.RoleKey = N'ADMIN'
+        EXCEPT SELECT PermissionName FROM @AdminPermissionsBefore
+    )
+        THROW 51013, 'Admin permission assignments changed unexpectedly.', 1;
+
+    IF EXISTS (
+        SELECT RoleID, PermissionName FROM @UnmanagedPermissionsBefore
+        EXCEPT
+        SELECT r.RoleID, p.PermissionName
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE r.RoleKey IS NULL
+    ) OR EXISTS (
+        SELECT r.RoleID, p.PermissionName
+        FROM dbo.Roles AS r
+        JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
+        JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
+        WHERE r.RoleKey IS NULL
+        EXCEPT SELECT RoleID, PermissionName FROM @UnmanagedPermissionsBefore
+    )
+        THROW 51014, 'Employee or custom-role permission assignments changed unexpectedly.', 1;
+
+    IF EXISTS (
+        SELECT RoleID, RoleName FROM @RolesBefore
+        EXCEPT SELECT RoleID, RoleName FROM dbo.Roles
+    ) OR EXISTS (
+        SELECT RoleID, RoleName FROM dbo.Roles
+        EXCEPT SELECT RoleID, RoleName FROM @RolesBefore
+    )
+        THROW 51015, 'Role rows changed unexpectedly.', 1;
+
+    IF EXISTS (
+        SELECT UserID, RoleID FROM @UsersBefore
+        EXCEPT SELECT UserID, RoleID FROM dbo.Users
+    ) OR EXISTS (
+        SELECT UserID, RoleID FROM dbo.Users
+        EXCEPT SELECT UserID, RoleID FROM @UsersBefore
+    )
+        THROW 51016, 'User-to-role assignments changed unexpectedly.', 1;
+
+    IF EXISTS (
+        SELECT EmployeeID, UserID FROM @EmployeesBefore
+        EXCEPT SELECT EmployeeID, UserID FROM dbo.Employees
+    ) OR EXISTS (
+        SELECT EmployeeID, UserID FROM dbo.Employees
+        EXCEPT SELECT EmployeeID, UserID FROM @EmployeesBefore
+    )
+        THROW 51017, 'Employee rows or user relationships changed unexpectedly.', 1;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
