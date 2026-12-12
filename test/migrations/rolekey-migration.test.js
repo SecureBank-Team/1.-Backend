@@ -140,6 +140,7 @@ test("rollback restores the exact reviewed pre-migration assignments transaction
 
 test("baseline equivalence gate statically covers the baseline catalog and stays read-only", () => {
     const tableNames = ["Accounts", "AccountTypes", "AuditLogs", "Beneficiaries", "Employees", "LoginAttempts", "Notifications", "Permissions", "RolePermissions", "Roles", "TransactionLedger", "Transactions", "Users", "RefreshTokens"];
+    const executableEquivalence = baselineEquivalence.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
     assert.match(baselineEquivalence, /DECLARE @ExpectedTables TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedColumns TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
@@ -237,11 +238,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /SELECT N'FAIL'/);
     assert.match(baselineEquivalence, /SELECT N'PASS'/);
     assert.match(baselineEquivalence, /No table data was read/);
-    assert.doesNotMatch(baselineEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
-    assert.doesNotMatch(baselineEquivalence, /\b(EXEC(?:UTE)?|USE|TRUNCATE|MERGE)\b/i);
-    assert.doesNotMatch(baselineEquivalence, /\bINSERT\s+INTO\s+(?!@)[\w.[]/i);
-    assert.doesNotMatch(baselineEquivalence, /\bDELETE\s+FROM\s+(?!@)[\w.[]/i);
-    assert.doesNotMatch(baselineEquivalence, /\bUPDATE\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(executableEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
+    assert.doesNotMatch(executableEquivalence, /\b(EXEC(?:UTE)?|USE|TRUNCATE|MERGE)\b/i);
+    assert.doesNotMatch(executableEquivalence, /\bINSERT\s+INTO\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(executableEquivalence, /\bDELETE\s+FROM\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(executableEquivalence, /\bUPDATE\s+(?!@)[\w.[]/i);
     assert.doesNotMatch(baselineEquivalence, /_prisma_migrations/i);
     assert.doesNotMatch(baselineEquivalence, /\b(FROM|JOIN)\s+dbo\.(?!sys)/i);
 
