@@ -121,7 +121,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
     assert.match(baselineEquivalence, /IdentityNotForReplication/);
-    assert.match(baselineEquivalence, /IsAnsiPadded<>CASE WHEN a\.SystemTypeName IN \(N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant'\) THEN 1 ELSE 0 END/);
+    assert.match(baselineEquivalence, /IsAnsiPadded<>CASE WHEN a\.SystemTypeName COLLATE DATABASE_DEFAULT IN \(N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant'\) THEN 1 ELSE 0 END/);
     assert.match(baselineEquivalence, /IsUserDefined=1/);
     assert.match(baselineEquivalence, /IsMasked=1/);
     assert.match(baselineEquivalence, /EncryptionType IS NOT NULL/);
@@ -138,13 +138,17 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /a\.\[FillFactor\]<>0/);
     assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1)"),
         "reference number key is a unique constraint in the baseline DDL");
-    assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
+    assert.match(baselineEquivalence, /KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
     assert.match(baselineEquivalence, /e\.DefaultName/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)=CONVERT\(varbinary\(256\),e\.FkName\)/);
-    assert.match(baselineEquivalence, /SourceSchema<>N'dbo'/);
-    assert.match(baselineEquivalence, /TargetSchema<>N'dbo'/);
+    assert.match(baselineEquivalence, /a\.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.ColumnMapping COLLATE DATABASE_DEFAULT<>e\.ColumnMapping COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TableName COLLATE DATABASE_DEFAULT<>e\.TableName COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /s\.name COLLATE DATABASE_DEFAULT=N'dbo'/);
+    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.CheckName/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
     for (const table of tableNames) {
