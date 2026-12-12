@@ -27,6 +27,35 @@ const postflight = fs.readFileSync(postflightPath, "utf8");
 const rollback = fs.readFileSync(rollbackPath, "utf8");
 const baselineEquivalence = fs.readFileSync(baselineEquivalencePath, "utf8");
 
+function normalizeOuterSqlExpression(value) {
+    let expression = value.trim();
+    while (expression.startsWith("(") && expression.endsWith(")")) {
+        let depth = 0;
+        let inString = false;
+        let inBracket = false;
+        let enclosesWholeExpression = true;
+        for (let index = 0; index < expression.length; index++) {
+            const character = expression[index];
+            if (inString) {
+                if (character === "'" && expression[index + 1] === "'") index++;
+                else if (character === "'") inString = false;
+            } else if (inBracket) {
+                if (character === "]" && expression[index + 1] === "]") index++;
+                else if (character === "]") inBracket = false;
+            } else if (character === "'") inString = true;
+            else if (character === "[") inBracket = true;
+            else if (character === "(") depth++;
+            else if (character === ")" && --depth === 0 && index < expression.length - 1) {
+                enclosesWholeExpression = false;
+                break;
+            }
+        }
+        if (!enclosesWholeExpression || depth !== 0 || inString || inBracket) break;
+        expression = expression.slice(1, -1).trim();
+    }
+    return expression;
+}
+
 const expectedCheckNames = [
     "CK_Accounts_Balance",
     "CK_Accounts_Status",
@@ -188,8 +217,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /i.has_filter HasFilter/);
     assert.match(baselineEquivalence, /i.is_disabled IsDisabled/);
     assert.doesNotMatch(baselineEquivalence, /LIKE N'PK\[_\]%'/, "PK classification must come from catalog flags, not names");
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(/);
-    assert.doesNotMatch(baselineEquivalence, /UPPER\(REPLACE|NormalizedDefinition/);
+    assert.match(baselineEquivalence, /DECLARE @ExpressionPairs TABLE/);
+    assert.match(baselineEquivalence, /IF @Character=N'''' AND SUBSTRING\(@Expression,@Position\+1,1\)=N''''/);
+    assert.match(baselineEquivalence, /ELSE IF @Character=N'\]' SET @InBracket=0/);
+    assert.match(baselineEquivalence, /NormalizedExpected nvarchar\(max\)/);
+    assert.match(baselineEquivalence, /NormalizedActual nvarchar\(max\)/);
     assert.doesNotMatch(baselineEquivalence, /names are informational/i);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),e\.DefaultName\)/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)/);
@@ -323,8 +355,19 @@ test("baseline equivalence normalizes catalog and manifest string comparisons", 
     assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /fk\.name COLLATE DATABASE_DEFAULT FkName/);
     assert.match(baselineEquivalence, /fk\.delete_referential_action_desc COLLATE DATABASE_DEFAULT DeleteAction/);
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(a\.DefaultExpression\)\)\)/);
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(a\.Definition\)\)\)/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),x\.NormalizedActual\)<>CONVERT\(varbinary\(max\),x\.NormalizedExpected\)/);
+    assert.match(baselineEquivalence, /COLLATE DATABASE_DEFAULT/);
+});
+
+test("expression normalization strips only balanced redundant outer parentheses", () => {
+    assert.equal(normalizeOuterSqlExpression("  ( (([Balance] >= (0))) )  "), "[Balance] >= (0)");
+    assert.equal(normalizeOuterSqlExpression("((N'keep (these) spaces'))"), "N'keep (these) spaces'");
+    assert.equal(normalizeOuterSqlExpression("([Column (name)] = N'x''(y)')"), "[Column (name)] = N'x''(y)'");
+
+    const expected = normalizeOuterSqlExpression("([Amount] > 0) OR ([Amount] < 10)");
+    assert.notEqual(expected, normalizeOuterSqlExpression("([Amount] > 0) AND ([Amount] < 10)"));
+    assert.notEqual(normalizeOuterSqlExpression("(N'EGP')"), normalizeOuterSqlExpression("(N'USD')"));
+    assert.notEqual(normalizeOuterSqlExpression("([Amount] > (0))"), normalizeOuterSqlExpression("([Amount] >= (0))"));
 });
 
 test("baseline equivalence detects duplicate structural candidates and unexpected indexes", () => {

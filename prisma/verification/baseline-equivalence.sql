@@ -280,7 +280,7 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABAS
    SELECT 1 FROM @ExpressionPairs x WHERE x.ExpressionKind=N'DEFAULT' AND x.ObjectKey COLLATE DATABASE_DEFAULT=CONCAT(e.TableName,N'.',e.ColumnName) COLLATE DATABASE_DEFAULT AND
    (x.NormalizedActual IS NULL OR CONVERT(varbinary(max),x.NormalizedActual)<>CONVERT(varbinary(max),x.NormalizedExpected)))));
 
-/* Indexes, primary keys, and unique constraints are matched by exact name and structure. */
+/* Named indexes match by exact name; generated PK/UQ names match by full structure. */
 ;WITH ActualIndexes AS (
  SELECT t.name TableName,i.name IndexName,i.is_unique IsUnique,i.type_desc TypeDescription,
         STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyColumns,
@@ -336,7 +336,7 @@ SELECT N'FOREIGN KEY',CONCAT(N'dbo.',e.SourceTable,N'.',e.FkName),N'<exact name,
        CASE WHEN a.object_id IS NULL THEN N'<missing>' ELSE CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON CONVERT(varbinary(256),a.FkName)=CONVERT(varbinary(256),e.FkName)
 /* Catalog strings can use the catalog collation while manifest values use the database default. */
-WHERE a.object_id IS NULL OR a.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.SourceTable COLLATE DATABASE_DEFAULT<>e.SourceTable COLLATE DATABASE_DEFAULT OR a.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.TargetTable COLLATE DATABASE_DEFAULT<>e.TargetTable COLLATE DATABASE_DEFAULT OR a.ColumnMapping COLLATE DATABASE_DEFAULT<>e.ColumnMapping COLLATE DATABASE_DEFAULT OR a.DeleteAction COLLATE DATABASE_DEFAULT<>e.DeleteAction COLLATE DATABASE_DEFAULT OR a.UpdateAction COLLATE DATABASE_DEFAULT<>e.UpdateAction COLLATE DATABASE_DEFAULT OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
+WHERE a.object_id IS NULL OR (SELECT COUNT_BIG(*) FROM ActualFks x WHERE CONVERT(varbinary(256),x.FkName)=CONVERT(varbinary(256),e.FkName))<>1 OR a.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.SourceTable COLLATE DATABASE_DEFAULT<>e.SourceTable COLLATE DATABASE_DEFAULT OR a.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.TargetTable COLLATE DATABASE_DEFAULT<>e.TargetTable COLLATE DATABASE_DEFAULT OR a.ColumnMapping COLLATE DATABASE_DEFAULT<>e.ColumnMapping COLLATE DATABASE_DEFAULT OR a.DeleteAction COLLATE DATABASE_DEFAULT<>e.DeleteAction COLLATE DATABASE_DEFAULT OR a.UpdateAction COLLATE DATABASE_DEFAULT<>e.UpdateAction COLLATE DATABASE_DEFAULT OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
 SELECT N'FOREIGN KEY',CONCAT(a.SourceSchema,N'.',a.SourceTable,N'.',a.FkName),N'<no unexpected foreign key>',CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
 FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE CONVERT(varbinary(256),e.FkName)=CONVERT(varbinary(256),a.FkName));
@@ -370,6 +370,12 @@ INSERT INTO @Mismatches
 SELECT N'EXTRA TRIGGER',CONCAT(OBJECT_SCHEMA_NAME(tr.parent_id),N'.',OBJECT_NAME(tr.parent_id),N'.',tr.name),N'<no trigger created by baseline>',N'<present>'
 FROM sys.triggers tr JOIN sys.tables t ON t.object_id=tr.parent_id JOIN sys.schemas s ON s.schema_id=t.schema_id
 WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND tr.is_ms_shipped=0;
+
+/* The baseline creates no views, routines, sequences, or synonyms. */
+INSERT INTO @Mismatches
+SELECT N'EXTRA OBJECT',CONCAT(s.name,N'.',o.name),N'<no non-baseline schema objects>',o.type_desc
+FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
+WHERE o.is_ms_shipped=0 AND o.type IN ('V','P','FN','IF','TF','FS','FT','SN','SO');
 
 IF EXISTS(SELECT 1 FROM @Mismatches)
 BEGIN
