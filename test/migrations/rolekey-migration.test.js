@@ -185,6 +185,17 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
         const isUniqueConstraint = kind === "UNIQUE" ? 1 : 0;
         assert.ok(baselineEquivalence.includes(`(N'${tableName}',N'${name}',1,N'${physicalType}',N'${keyColumns}',${isPrimaryKey},${isUniqueConstraint})`), `index manifest classification for ${name} must match baseline`);
     }
+    for (const [, tableName, name, sourceExpression] of baseline.matchAll(/ALTER TABLE \[dbo\]\.\[([^\]]+)\] WITH CHECK ADD CONSTRAINT \[([^\]]+)\] CHECK \((.*)\);/g)) {
+        const manifestRow = baselineEquivalence.match(new RegExp(`\\(N'${name}',N'${tableName}',N'([^']*(?:''[^']*)*)'\\)`));
+        assert.ok(manifestRow, `CHECK manifest row for ${name} must match baseline`);
+        const expression = manifestRow[1].replace(/''/g, "'");
+        const identifiers = (value) => [...value.matchAll(/\[([^\]]+)\]/g)].map(([, token]) => token);
+        const operators = (value) => value.match(/>=|<=|<>|=|>|<|\bOR\b|\bAND\b/gi)?.map((token) => token.toUpperCase()) || [];
+        const literals = (value) => [...value.matchAll(/N?'((?:''|[^'])*)'/gi)].map(([, token]) => token);
+        assert.deepEqual(identifiers(expression), identifiers(sourceExpression), `CHECK identifiers for ${name} must derive from baseline`);
+        assert.deepEqual(operators(expression), operators(sourceExpression), `CHECK operators and order for ${name} must derive from baseline`);
+        assert.deepEqual(literals(expression), literals(sourceExpression), `CHECK literal contents for ${name} must derive from baseline`);
+    }
     for (const [, physicalType, name, tableName, columns] of baseline.matchAll(/CREATE (CLUSTERED|NONCLUSTERED) INDEX \[([^\]]+)\] ON \[dbo\]\.\[([^\]]+)\] \(([^)]+)\)/g)) {
         const keyColumns = [...columns.matchAll(/\[([^\]]+)\]/g)].map(([, column]) => column).join(",");
         assert.ok(baselineEquivalence.includes(`(N'${tableName}',N'${name}',0,N'${physicalType}',N'${keyColumns}',0,0)`), `standalone index manifest for ${name} must match baseline`);
