@@ -11,6 +11,15 @@ const AUDITOR_ALLOWED_PERMISSIONS = Object.freeze([
     "ViewAuditLogs"
 ]);
 
+const AUDITOR_READ_OPERATIONS = Object.freeze({
+    "accounts:list": "ViewAccounts",
+    "accounts:get": "ViewAccounts",
+    "transactions:list": "ViewTransactions",
+    "transactions:get": "ViewTransactions",
+    "audit-logs:list": "ViewAuditLogs",
+    "audit-logs:get": "ViewAuditLogs"
+});
+
 const CUSTOMER_DEFAULT_PERMISSIONS = Object.freeze([
     "ViewAccounts",
     "CreateAccount",
@@ -24,5 +33,6 @@ const CUSTOMER_DEFAULT_PERMISSIONS = Object.freeze([
 module.exports = {
     ROLE_KEYS,
     AUDITOR_ALLOWED_PERMISSIONS,
+    AUDITOR_READ_OPERATIONS,
     CUSTOMER_DEFAULT_PERMISSIONS
 };
