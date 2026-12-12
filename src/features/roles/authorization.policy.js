@@ -2,6 +2,7 @@ const {
     ROLE_KEYS,
     AUDITOR_ALLOWED_PERMISSIONS,
     AUDITOR_READ_OPERATIONS,
+    ADMIN_ONLY_OPERATIONS,
     CUSTOMER_DEFAULT_PERMISSIONS
 } = require("./role-keys");
 
@@ -14,6 +15,7 @@ const ADMIN_ONLY_ACTIONS = new Set([
     "unfreeze-account",
     "create-account-for-another-user"
 ]);
+const ADMIN_ONLY_OPERATION_SET = new Set(ADMIN_ONLY_OPERATIONS);
 
 const normalizeRoleKey = (roleKey) => {
     if (typeof roleKey !== "string") {
@@ -115,6 +117,10 @@ const isAdminOnlyAction = (action) =>
     typeof action === "string" &&
     ADMIN_ONLY_ACTIONS.has(action.trim().toLowerCase());
 
+const isAdminOnlyOperation = (operation) =>
+    typeof operation === "string" &&
+    ADMIN_ONLY_OPERATION_SET.has(operation.trim());
+
 const canPerformAdminOnlyAction = (principal) => isAdmin(principal);
 
 const canAccessOwner = (
@@ -165,7 +171,8 @@ const canAccess = (
     principal,
     { permission, action = "read", operation, ownerUserId, scope } = {}
 ) => {
-    if (isAdminOnlyAction(action) && !canPerformAdminOnlyAction(principal)) {
+    if ((isAdminOnlyAction(action) || isAdminOnlyOperation(operation)) &&
+        !canPerformAdminOnlyAction(principal)) {
         return false;
     }
 
@@ -201,6 +208,7 @@ module.exports = {
     hasPermission,
     canPerformAction,
     isAdminOnlyAction,
+    isAdminOnlyOperation,
     canPerformAdminOnlyAction,
     canAccessOwner,
     canAccess

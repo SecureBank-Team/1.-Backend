@@ -5,6 +5,7 @@ const {
     ROLE_KEYS,
     AUDITOR_ALLOWED_PERMISSIONS,
     AUDITOR_READ_OPERATIONS,
+    ADMIN_ONLY_OPERATIONS,
     CUSTOMER_DEFAULT_PERMISSIONS
 } = require("../src/features/roles/role-keys");
 
@@ -16,6 +17,7 @@ const {
     hasPermission,
     canPerformAction,
     isAdminOnlyAction,
+    isAdminOnlyOperation,
     canPerformAdminOnlyAction,
     canAccessOwner,
     canAccess
@@ -93,6 +95,21 @@ test("every approved Admin-only operation is covered", () => {
     }
 
     assert.equal(isAdminOnlyAction("update-account"), false);
+
+    for (const operation of ADMIN_ONLY_OPERATIONS) {
+        assert.equal(isAdminOnlyOperation(operation), true, `${operation} is Admin-only`);
+        assert.equal(canAccess(employee, {
+            permission: "ManageRoles",
+            action: "create",
+            operation
+        }), false, `${operation} cannot be bypassed with a generic action`);
+        assert.equal(canAccess({ roleKey: ROLE_KEYS.ADMIN }, {
+            permission: "unseeded-permission",
+            action: "create",
+            operation
+        }), true, `${operation} is allowed to Admin`);
+    }
+    assert.equal(isAdminOnlyOperation("accounts:create"), false);
 });
 
 test("Employee permissions require explicit database-assignment data", () => {
