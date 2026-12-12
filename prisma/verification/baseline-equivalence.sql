@@ -200,7 +200,11 @@ BEGIN
     FROM @ExpressionPairs WHERE PairId=@PairId;
     IF @Expression IS NOT NULL
     BEGIN
-      SET @Expression=LTRIM(RTRIM(@Expression));
+      SET @ExpressionLength=DATALENGTH(@Expression)/2;
+      WHILE @ExpressionLength>0 AND UNICODE(SUBSTRING(@Expression,1,1)) IN (9,10,13,32)
+      BEGIN SET @Expression=SUBSTRING(@Expression,2,@ExpressionLength); SET @ExpressionLength=DATALENGTH(@Expression)/2; END;
+      WHILE @ExpressionLength>0 AND UNICODE(SUBSTRING(@Expression,@ExpressionLength,1)) IN (9,10,13,32)
+      BEGIN SET @Expression=SUBSTRING(@Expression,1,@ExpressionLength-1); SET @ExpressionLength=DATALENGTH(@Expression)/2; END;
       SET @IsWrapped=1;
       WHILE @IsWrapped=1 AND LEN(@Expression)>=2 AND LEFT(@Expression,1)=N'(' AND RIGHT(@Expression,1)=N')'
       BEGIN
@@ -231,7 +235,15 @@ BEGIN
           SET @Position=@Position+1;
         END;
         IF @Depth<>0 OR @InString=1 OR @InBracket=1 SET @IsWrapped=0;
-        IF @IsWrapped=1 SET @Expression=LTRIM(RTRIM(SUBSTRING(@Expression,2,@ExpressionLength-2)));
+        IF @IsWrapped=1
+        BEGIN
+          SET @Expression=SUBSTRING(@Expression,2,@ExpressionLength-2);
+          SET @ExpressionLength=DATALENGTH(@Expression)/2;
+          WHILE @ExpressionLength>0 AND UNICODE(SUBSTRING(@Expression,1,1)) IN (9,10,13,32)
+          BEGIN SET @Expression=SUBSTRING(@Expression,2,@ExpressionLength); SET @ExpressionLength=DATALENGTH(@Expression)/2; END;
+          WHILE @ExpressionLength>0 AND UNICODE(SUBSTRING(@Expression,@ExpressionLength,1)) IN (9,10,13,32)
+          BEGIN SET @Expression=SUBSTRING(@Expression,1,@ExpressionLength-1); SET @ExpressionLength=DATALENGTH(@Expression)/2; END;
+        END;
       END;
       IF @Side=1 UPDATE @ExpressionPairs SET NormalizedExpected=@Expression WHERE PairId=@PairId;
       ELSE UPDATE @ExpressionPairs SET NormalizedActual=@Expression WHERE PairId=@PairId;

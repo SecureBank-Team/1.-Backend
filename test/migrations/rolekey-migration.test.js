@@ -28,7 +28,8 @@ const rollback = fs.readFileSync(rollbackPath, "utf8");
 const baselineEquivalence = fs.readFileSync(baselineEquivalencePath, "utf8");
 
 function normalizeOuterSqlExpression(value) {
-    let expression = value.trim();
+    const trimSqlWhitespace = (text) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    let expression = trimSqlWhitespace(value);
     while (expression.startsWith("(") && expression.endsWith(")")) {
         let depth = 0;
         let inString = false;
@@ -51,7 +52,7 @@ function normalizeOuterSqlExpression(value) {
             }
         }
         if (!enclosesWholeExpression || depth !== 0 || inString || inBracket) break;
-        expression = expression.slice(1, -1).trim();
+        expression = trimSqlWhitespace(expression.slice(1, -1));
     }
     return expression;
 }
@@ -386,6 +387,7 @@ test("baseline equivalence normalizes catalog and manifest string comparisons", 
 
 test("expression normalization strips only balanced redundant outer parentheses", () => {
     assert.equal(normalizeOuterSqlExpression("  ( (([Balance] >= (0))) )  "), "[Balance] >= (0)");
+    assert.equal(normalizeOuterSqlExpression("\t(\r\n([Amount] > 0)\t)\n"), "[Amount] > 0");
     assert.equal(normalizeOuterSqlExpression("((N'keep (these) spaces'))"), "N'keep (these) spaces'");
     assert.equal(normalizeOuterSqlExpression("([Column (name)] = N'x''(y)')"), "[Column (name)] = N'x''(y)'");
 
