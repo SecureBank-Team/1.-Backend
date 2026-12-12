@@ -14,8 +14,8 @@ const REFRESH_TOKEN_LIFETIME = "7d";
 const REFRESH_TOKEN_DAYS = 7;
 
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
-const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
-const ACCOUNT_LOCKOUT_MS = 15 * 60 * 1000;
+const LOGIN_ATTEMPT_WINDOW_MINUTES = 15;
+const ACCOUNT_LOCKOUT_MINUTES = 15;
 
 // =====================================
 // Common Error Helper
@@ -148,54 +148,76 @@ const recordLoginAttempt = async (userId, email, isSuccessful) => {
 
 // =====================================
 // Check Account Lockout
+// Uses SQL Server time to avoid timezone mismatch
 // =====================================
 const getAccountLockStatus = async (email) => {
-    const latestFailedAttempt =
-        await authRepository.findLatestFailedLoginAttempt(email);
+    const result = await prisma.$queryRaw`
+        WITH LastSuccess AS (
+            SELECT MAX(AttemptTime) AS LastSuccessfulTime
+            FROM dbo.LoginAttempts
+            WHERE Email = ${email}
+              AND IsSuccessful = 1
+        ),
+        FailedAttempts AS (
+            SELECT
+                COUNT_BIG(*) AS FailedCount,
+                MAX(LoginAttempts.AttemptTime) AS LatestFailedTime
+            FROM dbo.LoginAttempts
+            CROSS JOIN LastSuccess
+            WHERE LoginAttempts.Email = ${email}
+              AND LoginAttempts.IsSuccessful = 0
+              AND LoginAttempts.AttemptTime >=
+                  DATEADD(
+                      MINUTE,
+                      -${LOGIN_ATTEMPT_WINDOW_MINUTES},
+                      SYSDATETIME()
+                  )
+              AND (
+                  LastSuccess.LastSuccessfulTime IS NULL
+                  OR LoginAttempts.AttemptTime >
+                     LastSuccess.LastSuccessfulTime
+              )
+        )
+        SELECT
+            CASE
+                WHEN FailedCount >= ${MAX_FAILED_LOGIN_ATTEMPTS}
+                THEN
+                    CASE
+                        WHEN LatestFailedTime IS NOT NULL
+                        THEN
+                            CASE
+                                WHEN DATEDIFF_BIG(
+                                    MILLISECOND,
+                                    SYSDATETIME(),
+                                    DATEADD(
+                                        MINUTE,
+                                        ${ACCOUNT_LOCKOUT_MINUTES},
+                                        LatestFailedTime
+                                    )
+                                ) > 0
+                                THEN DATEDIFF_BIG(
+                                    MILLISECOND,
+                                    SYSDATETIME(),
+                                    DATEADD(
+                                        MINUTE,
+                                        ${ACCOUNT_LOCKOUT_MINUTES},
+                                        LatestFailedTime
+                                    )
+                                )
+                                ELSE 0
+                            END
+                        ELSE 0
+                    END
+                ELSE 0
+            END AS RemainingMs
+        FROM FailedAttempts;
+    `;
 
-    if (!latestFailedAttempt) {
-        return {
-            isLocked: false,
-            remainingMs: 0
-        };
-    }
-
-    const now = Date.now();
-
-    const latestAttemptTime = new Date(
-        latestFailedAttempt.AttemptTime
-    ).getTime();
-
-    const lockoutEndsAt =
-        latestAttemptTime + ACCOUNT_LOCKOUT_MS;
-
-    if (now >= lockoutEndsAt) {
-        return {
-            isLocked: false,
-            remainingMs: 0
-        };
-    }
-
-    const windowStart = new Date(
-        now - LOGIN_ATTEMPT_WINDOW_MS
-    );
-
-    const failedAttempts =
-        await authRepository.countFailedLoginAttempts(
-            email,
-            windowStart
-        );
-
-    if (failedAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
-        return {
-            isLocked: true,
-            remainingMs: lockoutEndsAt - now
-        };
-    }
+    const remainingMs = Number(result[0]?.RemainingMs ?? 0);
 
     return {
-        isLocked: false,
-        remainingMs: 0
+        isLocked: remainingMs > 0,
+        remainingMs
     };
 };
 
@@ -363,6 +385,8 @@ const login = async ({ Email, Password }) => {
         )
     });
 
+    // Successful login resets the effective failed-attempt count.
+    // Previous attempts remain saved in LoginAttempts.
     await recordLoginAttempt(
         user.UserID,
         normalizedEmail,
