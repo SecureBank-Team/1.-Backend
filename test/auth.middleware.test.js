@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const jwt = require("jsonwebtoken");
 const { createAuthenticateToken } = require("../src/features/auth/auth.middleware");
+const { createAuthRepository } = require("../src/features/auth/auth.repository");
 
 const SECRET = "a-test-access-secret-that-is-long-enough-123456";
 const principal = (overrides = {}) => ({
@@ -59,6 +60,54 @@ test("loads the current database principal on every authenticated request", asyn
     assert.deepEqual(first.req.user.permissions, ["ViewAuditLogs"]);
     assert.equal(second.req.user.roleKey, "AUDITOR");
     assert.equal(second.req.user.RoleID, 991); // Compatibility only.
+});
+
+test("repository principal resolution selects current role permissions and detects ambiguity", async (t) => {
+    let userQueries = 0;
+    const fakePrisma = {
+        users: {
+            findUnique: async (args) => {
+                userQueries += 1;
+                assert.equal(args.where.UserID, 17);
+                assert.equal(args.select.Roles.select.RoleKey, true);
+                assert.equal(args.select.Roles.select.RolePermissions.select.Permissions.select.PermissionName, true);
+                return {
+                    UserID: 17, FullName: "Test User", Email: "test@example.invalid", RoleID: 991,
+                    IsActive: true,
+                    Roles: {
+                        RoleKey: "CUSTOMER",
+                        RolePermissions: [{ Permissions: { PermissionName: "ViewAccounts" } }]
+                    }
+                };
+            }
+        },
+        roles: { findMany: async () => [{ RoleKey: "CUSTOMER" }] }
+    };
+    const repository = createAuthRepository(fakePrisma);
+    const middleware = createAuthenticateToken({
+        resolvePrincipal: repository.findAuthenticatedPrincipalByUserId,
+        logger: { error() {} }
+    });
+    process.env.ACCESS_TOKEN_SECRET = SECRET;
+
+    for (let index = 0; index < 2; index += 1) {
+        const req = { headers: { authorization: `Bearer ${accessToken()}` } };
+        const res = response();
+        let nextCount = 0;
+        await middleware(req, res, () => { nextCount += 1; });
+        assert.equal(nextCount, 1);
+        assert.equal(req.user.roleKey, "CUSTOMER");
+        assert.deepEqual(req.user.permissions, ["ViewAccounts"]);
+    }
+    assert.equal(userQueries, 2);
+
+    const ambiguousRepository = createAuthRepository({
+        users: fakePrisma.users,
+        roles: { findMany: async () => [{ RoleKey: "CUSTOMER" }, { RoleKey: "customer" }] }
+    });
+    const denied = await invoke(t, accessToken(), ambiguousRepository.findAuthenticatedPrincipalByUserId);
+    assert.equal(denied.nextCount, 0);
+    assert.equal(denied.res.statusCode, 403);
 });
 
 test("ignores forged JWT role and permission claims", async (t) => {

@@ -1,5 +1,7 @@
 
-const prisma = require("../../../config/prisma");
+const defaultPrisma = require("../../../config/prisma");
+
+const createAuthRepository = (prisma = defaultPrisma) => {
 
 // =====================================
 // Find User By Email
@@ -215,7 +217,7 @@ const createLoginAttempt = async ({
     });
 };
 
-module.exports = {
+return {
     findUserByEmail,
     findUserById,
     findRolesByNormalizedName,
@@ -227,4 +229,10 @@ module.exports = {
     countFailedLoginAttempts,
     findLatestFailedLoginAttempt,
     createLoginAttempt
+};
+};
+
+module.exports = {
+    ...createAuthRepository(),
+    createAuthRepository
 };
