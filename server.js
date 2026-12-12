@@ -25,6 +25,24 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 
 app.disable("x-powered-by");
 
+// Security headers for a JSON API. Kept as explicit headers rather than the
+// helmet dependency so the dependency graph and lockfile stay unchanged; this is
+// the same header set helmet applies, minus a document CSP, because this service
+// never returns HTML.
+app.use((req, res, next) => {
+    res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    // Account data must never be stored by a browser or an intermediary cache.
+    res.setHeader("Cache-Control", "no-store");
+    return next();
+});
+
 // Per-request context (client IP) used by audit logging.
 app.use(requestContextMiddleware);
 
