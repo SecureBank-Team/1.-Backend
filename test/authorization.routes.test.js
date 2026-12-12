@@ -29,7 +29,7 @@ const routeCases = [
     ["PATCH", "/api/account-types/1/deactivate"], ["PATCH", "/api/account-types/1/activate"],
     ["POST", "/api/transactions/deposit", { accountId: 1, amount: "1" }],
     ["POST", "/api/transactions/withdraw", { accountId: 1, amount: "1" }],
-    ["POST", "/api/transactions/transfer", { fromAccountId: 1, toAccountId: 2, amount: "1" }],
+    ["POST", "/api/transactions/transfer", { fromAccountId: 1, toAccountNumber: "1000000002", amount: "1" }],
     ["GET", "/api/transactions/history"], ["GET", "/api/transactions/1"],
     ["GET", "/api/beneficiaries/"], ["GET", "/api/beneficiaries/1"],
     ["POST", "/api/beneficiaries/", { BeneficiaryName: "External", AccountNumber: "EXT-123" }],
