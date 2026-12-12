@@ -2,7 +2,7 @@
 const usersRepository = require("./users.repository");
 const rolesRepository = require("../roles/roles.repository");
 const bcrypt = require("bcrypt");
-const { assertAccess, assertAdmin } = require("../roles/authorization.guard");
+const { assertAccess } = require("../roles/authorization.guard");
 const { ROLE_KEYS } = require("../roles/authorization.policy");
 
 const checkOperation = (principal, operation, action) =>
@@ -326,6 +326,10 @@ const deleteUser = async (id, requester) => {
     // Prevent users from deleting their own accounts
     if (Number(requester.UserID) === Number(id)) {
         throw createError("You cannot delete your own account", 403);
+    }
+
+    if (!Object.values(ROLE_KEYS).includes(existingUser.Roles?.RoleKey)) {
+        throw createError("Users assigned to unsupported roles cannot be deleted through this API", 403);
     }
 
     // Protect Admin accounts

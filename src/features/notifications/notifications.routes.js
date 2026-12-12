@@ -4,9 +4,11 @@ const router = express.Router();
 
 const notificationsController = require("./notifications.controller");
 const { authenticateToken } = require("../auth/auth.middleware");
+const { authorizeAdmin } = require("../roles/roles.middleware");
 
 // All notification routes require authentication
 router.use(authenticateToken);
+router.use(authorizeAdmin());
 
 // Get all notifications belonging to the logged-in user
 router.get("/", notificationsController.getAllNotifications);
