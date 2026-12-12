@@ -4,6 +4,7 @@ const { Prisma } = require("@prisma/client");
 const { assertAccess } = require("../roles/authorization.guard");
 const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
 const { ROLE_KEYS } = require("../roles/role-keys");
+const { AUDIT_ACTIONS, writeAuditLog } = require("../audit-logs/audit-log.writer");
 
 // =====================================
 // Helper: Create Error
@@ -155,7 +156,16 @@ const deposit = async (
             }
         });
 
-        // 7. Get updated account
+        // 7. Audit entry inside the same transaction as the money movement
+        await writeAuditLog(tx, {
+            userId: requester.userId,
+            actionType: AUDIT_ACTIONS.DEPOSIT,
+            tableName: "Transactions",
+            recordId: transaction.TransactionID,
+            details: `Deposit of ${depositAmount.toString()} to account ${normalizedAccountId.toString()}`
+        });
+
+        // 8. Get updated account
         const updatedAccount = await tx.accounts.findUnique({
             where: {
                 AccountID: normalizedAccountId
@@ -257,7 +267,16 @@ const withdraw = async (
             }
         });
 
-        // 8. Get updated account
+        // 8. Audit entry inside the same transaction as the money movement
+        await writeAuditLog(tx, {
+            userId: requester.userId,
+            actionType: AUDIT_ACTIONS.WITHDRAWAL,
+            tableName: "Transactions",
+            recordId: transaction.TransactionID,
+            details: `Withdrawal of ${withdrawalAmount.toString()} from account ${normalizedAccountId.toString()}`
+        });
+
+        // 9. Get updated account
         const updatedAccount = await tx.accounts.findUnique({
             where: {
                 AccountID: normalizedAccountId
@@ -424,7 +443,16 @@ const transfer = async (
             }
         });
 
-        // 14. Re-read both accounts with an explicit field allowlist.
+        // 14. Audit entry inside the same transaction as the money movement
+        await writeAuditLog(tx, {
+            userId: requester.userId,
+            actionType: AUDIT_ACTIONS.TRANSFER,
+            tableName: "Transactions",
+            recordId: transaction.TransactionID,
+            details: `Transfer of ${transferAmount.toString()} from account ${normalizedFromAccountId.toString()} to account ${normalizedToAccountId.toString()}`
+        });
+
+        // 15. Re-read both accounts with an explicit field allowlist.
         // The recipient's balance and UserID must never leave this response:
         // the sender only needs to know which account was credited.
         const updatedSender = await tx.accounts.findUnique({
@@ -451,7 +479,7 @@ const transfer = async (
             }
         });
 
-        // 15. Build the response from an explicit allowlist
+        // 16. Build the response from an explicit allowlist
         return {
             sender: updatedSender,
             receiver: updatedReceiver,
