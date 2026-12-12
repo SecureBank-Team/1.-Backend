@@ -367,15 +367,18 @@ WHERE t.is_ms_shipped=0 AND (s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DAT
 
 /* The baseline defines no table triggers; triggers can alter writes and are therefore structural drift. */
 INSERT INTO @Mismatches
-SELECT N'EXTRA TRIGGER',CONCAT(OBJECT_SCHEMA_NAME(tr.parent_id),N'.',OBJECT_NAME(tr.parent_id),N'.',tr.name),N'<no trigger created by baseline>',N'<present>'
-FROM sys.triggers tr JOIN sys.tables t ON t.object_id=tr.parent_id JOIN sys.schemas s ON s.schema_id=t.schema_id
-WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND tr.is_ms_shipped=0;
+SELECT N'EXTRA TRIGGER',CASE WHEN tr.parent_class=0 THEN CONCAT(N'<DATABASE>.',tr.name) ELSE CONCAT(OBJECT_SCHEMA_NAME(tr.parent_id),N'.',OBJECT_NAME(tr.parent_id),N'.',tr.name) END,N'<no trigger created by baseline>',N'<present>'
+FROM sys.triggers tr WHERE tr.is_ms_shipped=0;
 
-/* The baseline creates no views, routines, sequences, or synonyms. */
+/* All baseline object types are handled above; report every other user object type here. */
 INSERT INTO @Mismatches
 SELECT N'EXTRA OBJECT',CONCAT(s.name,N'.',o.name),N'<no non-baseline schema objects>',o.type_desc
 FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id
-WHERE o.is_ms_shipped=0 AND o.type IN ('V','P','FN','IF','TF','FS','FT','SN','SO');
+WHERE o.is_ms_shipped=0 AND o.type COLLATE DATABASE_DEFAULT NOT IN ('U','PK','UQ','F','C','D','TR');
+
+INSERT INTO @Mismatches
+SELECT N'EXTRA TYPE',SCHEMA_NAME(t.schema_id)+N'.'+t.name,N'<no user-defined types>',N'<present>'
+FROM sys.types t WHERE t.is_user_defined=1 OR t.is_table_type=1;
 
 IF EXISTS(SELECT 1 FROM @Mismatches)
 BEGIN

@@ -146,6 +146,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/);
+    assert.match(baselineEquivalence, /Baseline equivalence is restricted to SecureBankDB_MigrationTest/);
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
@@ -182,6 +183,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.CheckName/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
+    assert.match(baselineEquivalence, /EXTRA OBJECT/);
+    assert.match(baselineEquivalence, /EXTRA TYPE/);
+    assert.match(baselineEquivalence, /o\.type COLLATE DATABASE_DEFAULT NOT IN \('U','PK','UQ','F','C','D','TR'\)/);
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\).*ActualFks/s);
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\).*ActualChecks/s);
     for (const table of tableNames) {
         assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
         assert.ok(baseline.includes(`CREATE TABLE [dbo].[${table}]`), `baseline missing table ${table}`);
@@ -232,6 +238,10 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /SELECT N'PASS'/);
     assert.match(baselineEquivalence, /No table data was read/);
     assert.doesNotMatch(baselineEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
+    assert.doesNotMatch(baselineEquivalence, /\b(EXEC(?:UTE)?|USE|TRUNCATE|MERGE)\b/i);
+    assert.doesNotMatch(baselineEquivalence, /\bINSERT\s+INTO\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(baselineEquivalence, /\bDELETE\s+FROM\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(baselineEquivalence, /\bUPDATE\s+(?!@)[\w.[]/i);
     assert.doesNotMatch(baselineEquivalence, /_prisma_migrations/i);
     assert.doesNotMatch(baselineEquivalence, /\b(FROM|JOIN)\s+dbo\.(?!sys)/i);
 
@@ -249,6 +259,15 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineForeignKeyCount = [...baseline.matchAll(/ADD CONSTRAINT \[[^\]]+\] FOREIGN KEY/g)].length;
     assert.equal((baselineEquivalence.match(/,N'NO_ACTION',N'NO_ACTION'\)/g) || []).length, baselineForeignKeyCount,
         "FK manifest must have one action row for every baseline FK, with no missing or duplicate entries");
+
+    const identityRows = [...baseline.matchAll(/^\s+\[([^\]]+)\]\s+[^\n]*IDENTITY\((\d+),(\d+)\)/gm)];
+    for (const [, column, seed, increment] of identityRows) {
+        const tableBlock = baselineTableBlocks.find(([, , definition]) => new RegExp(`^\\s+\\[${column}\\]`, "m").test(definition));
+        assert.ok(tableBlock, `identity column ${column} must belong to one baseline table`);
+        const table = tableBlock[1];
+        assert.ok(baselineEquivalence.includes(`(N'${table}',N'${column}',`), `identity manifest row missing for ${table}.${column}`);
+        assert.match(baselineEquivalence, new RegExp(`N'${column}'[^\\n]*,${seed},${increment},`), `identity seed/increment mismatch for ${table}.${column}`);
+    }
 
     for (const [, name, kind, physicalType, columns] of baseline.matchAll(/CONSTRAINT \[([^\]]+)\] (PRIMARY KEY|UNIQUE) (CLUSTERED|NONCLUSTERED) \(([^)]+)\)/g)) {
         // Find the enclosing CREATE TABLE block so the target table comes from the baseline definition.
@@ -281,6 +300,8 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineIndexCount = [...baseline.matchAll(/CONSTRAINT \[[^\]]+\] (?:PRIMARY KEY|UNIQUE) (?:CLUSTERED|NONCLUSTERED) \(/g)].length + baselineStandaloneIndexes;
     assert.equal([...baselineEquivalence.matchAll(/^\(N'[^']+',N'[^']+',(?:0|1),N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',(?:0|1),(?:0|1)\),?;?$/gm)].length,
         baselineIndexCount, "index manifest must contain exactly one row for each baseline index");
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\) FROM ActualIndexes x/);
+    assert.match(baselineEquivalence, /x\.KeyColumns COLLATE DATABASE_DEFAULT=e\.KeyColumns COLLATE DATABASE_DEFAULT/);
 
     for (const [, table, definition] of baselineTableBlocks) {
         for (const [, column, , , declarationTail] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
@@ -294,6 +315,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
                 `default name and expression should match the baseline declaration for ${table}.${column}`);
         }
     }
+    const baselineDefaultCount = [...baseline.matchAll(/CONSTRAINT \[[^\]]+\] DEFAULT /g)].length;
+    assert.equal((baselineEquivalence.match(/,N'DF__|,N'RefreshTokens_CreatedAt_df'/g) || []).length, baselineDefaultCount,
+        "default manifest must contain one entry for every default constraint");
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
