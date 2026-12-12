@@ -234,34 +234,34 @@ AND NOT EXISTS (SELECT 1 FROM @Mismatches m WHERE m.Category=N'INDEX' AND m.Obje
                JOIN sys.columns s2 ON s2.object_id=fkc2.parent_object_id AND s2.column_id=fkc2.parent_column_id
                JOIN sys.columns t2 ON t2.object_id=fkc2.referenced_object_id AND t2.column_id=fkc2.referenced_column_id
                WHERE fkc2.constraint_object_id=fk.object_id ORDER BY fkc2.constraint_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') ColumnMapping,
-        fk.delete_referential_action_desc DeleteAction,fk.update_referential_action_desc UpdateAction,fk.is_disabled,fk.is_not_trusted
+        fk.delete_referential_action_desc DeleteAction,fk.update_referential_action_desc UpdateAction,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
  FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
  JOIN sys.tables st ON st.object_id=fk.parent_object_id JOIN sys.schemas ss ON ss.schema_id=st.schema_id
  JOIN sys.tables tt ON tt.object_id=fk.referenced_object_id
  WHERE ss.name=N'dbo'
- GROUP BY fk.object_id,fk.name,st.name,tt.name,fk.delete_referential_action_desc,fk.update_referential_action_desc,fk.is_disabled,fk.is_not_trusted
+ GROUP BY fk.object_id,fk.name,st.name,tt.name,fk.delete_referential_action_desc,fk.update_referential_action_desc,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
 )
 INSERT INTO @Mismatches
 SELECT N'FOREIGN KEY',CONCAT(e.SourceTable,N' -> ',e.TargetTable,N' (',e.ColumnMapping,N')'),N'<one enabled trusted FK>',CONVERT(nvarchar(40),COUNT(a.object_id))
-FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON a.SourceTable=e.SourceTable AND a.TargetTable=e.TargetTable AND a.ColumnMapping=e.ColumnMapping AND a.DeleteAction=e.DeleteAction AND a.UpdateAction=e.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0
+FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON a.SourceTable=e.SourceTable AND a.TargetTable=e.TargetTable AND a.ColumnMapping=e.ColumnMapping AND a.DeleteAction=e.DeleteAction AND a.UpdateAction=e.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0
 GROUP BY e.SourceTable,e.TargetTable,e.ColumnMapping HAVING COUNT(a.object_id)<>1
 UNION ALL
-SELECT N'FOREIGN KEY',CONCAT(a.SourceTable,N' -> ',a.TargetTable,N' (',a.ColumnMapping,N')'),N'<no extra or unenforced FK>',CONCAT(a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|name=',a.FkName)
-FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE e.SourceTable=a.SourceTable AND e.TargetTable=a.TargetTable AND e.ColumnMapping=a.ColumnMapping AND e.DeleteAction=a.DeleteAction AND e.UpdateAction=a.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0);
+SELECT N'FOREIGN KEY',CONCAT(a.SourceTable,N' -> ',a.TargetTable,N' (',a.ColumnMapping,N')'),N'<no extra or unenforced FK>',CONCAT(a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication,N'|name=',a.FkName)
+FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE e.SourceTable=a.SourceTable AND e.TargetTable=a.TargetTable AND e.ColumnMapping=a.ColumnMapping AND e.DeleteAction=a.DeleteAction AND e.UpdateAction=a.UpdateAction AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0);
 
 /* CHECK expressions use conservative normalization: only outer whitespace is trimmed.
    Parentheses, operators, identifier spelling and string literal contents remain exact. Names are informational. */
 ;WITH ActualChecks AS (
- SELECT cc.name CheckName,t.name TableName,cc.definition Definition,cc.is_disabled,cc.is_not_trusted
+ SELECT cc.name CheckName,t.name TableName,cc.definition Definition,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication
  FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo'
 )
 INSERT INTO @Mismatches
 SELECT N'CHECK',CONCAT(e.TableName,N'|',e.Definition),N'<one matching enabled trusted CHECK>',CONVERT(nvarchar(40),COUNT(a.CheckName))
-FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON a.TableName=e.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0
+FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON a.TableName=e.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0
 GROUP BY e.TableName,e.Definition HAVING COUNT(a.CheckName)<>1
 UNION ALL
-SELECT N'CHECK',CONCAT(a.TableName,N'|',a.Definition),N'<no extra or unenforced CHECK>',CONCAT(N'name=',a.CheckName,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted)
-FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE e.TableName=a.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0);
+SELECT N'CHECK',CONCAT(a.TableName,N'|',a.Definition),N'<no extra or unenforced CHECK>',CONCAT(N'name=',a.CheckName,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
+FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE e.TableName=a.TableName AND CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition)))=CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition))) AND a.is_disabled=0 AND a.is_not_trusted=0 AND a.is_not_for_replication=0);
 
 /* A baseline-target schema must not contain user tables outside dbo or extras in dbo. */
 INSERT INTO @Mismatches

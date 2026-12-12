@@ -123,24 +123,50 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineTableBlocks = [...baseline.matchAll(/CREATE TABLE \[dbo\]\.\[([^\]]+)\] \(([\s\S]*?)\n\);/g)];
     let baselineColumnCount = 0;
     for (const [, table, definition] of baselineTableBlocks) {
-        for (const [, column] of definition.matchAll(/^\s+\[([^\]]+)\]\s+/gm)) {
+        for (const [, column, rawType, rawArgs = "", options] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
             baselineColumnCount++;
-            assert.ok(baselineEquivalence.includes(`(N'${table}',N'${column}'`), `equivalence manifest missing ${table}.${column}`);
+            const type = rawType.toLowerCase();
+            const args = rawArgs.split(",").map((value) => Number(value.trim()));
+            const maxLength = ({ bigint: 8, int: 4, bit: 1, decimal: 9, datetime2: 8, date: 3, uniqueidentifier: 16 })[type]
+                ?? (type === "nvarchar" || type === "nchar" ? args[0] * 2 : args[0]);
+            const precision = type === "decimal" ? args[0] : ({ bigint: 19, int: 10, bit: 1, datetime2: 27, date: 10 })[type] ?? 0;
+            const scale = type === "decimal" || type === "datetime2" ? (args[1] ?? (type === "datetime2" ? 7 : 0)) : 0;
+            const nullable = /\bNOT NULL\b/i.test(options) ? 0 : 1;
+            const identity = /\bIDENTITY\(/i.test(options) ? 1 : 0;
+            const manifestRowPrefix = `(N'${table}',N'${column}',N'${type}',${maxLength},${precision},${scale},${nullable},${identity},`;
+            assert.ok(baselineEquivalence.includes(manifestRowPrefix), `manifest metadata differs from baseline declaration ${table}.${column}; expected prefix ${manifestRowPrefix}`);
         }
     }
     assert.equal(baselineTableBlocks.length, 14);
     assert.equal((baselineEquivalence.match(/\(N'[^']+',N'[^']+',N'(?:bigint|int|varchar|nvarchar|char|decimal|bit|datetime2|date|uniqueidentifier)'/g) || []).length, baselineColumnCount);
     for (const checkName of expectedCheckNames) assert.ok(baselineEquivalence.includes(`N'${checkName}'`), `equivalence manifest missing ${checkName}`);
     assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
-    assert.match(baselineEquivalence, /FULL JOIN ActualIndexes/);
-    assert.match(baselineEquivalence, /FULL JOIN ActualFks/);
-    assert.match(baselineEquivalence, /FULL JOIN Normalized/);
+    assert.match(baselineEquivalence, /constraint_column_id/);
+    assert.match(baselineEquivalence, /ColumnMapping nvarchar/);
+    assert.match(baselineEquivalence, /is_primary_key IsPrimaryKey/);
+    assert.match(baselineEquivalence, /is_unique_constraint IsUniqueConstraint/);
+    assert.match(baselineEquivalence, /HasDescendingKeys/);
+    assert.match(baselineEquivalence, /IncludeColumns/);
+    assert.match(baselineEquivalence, /i.has_filter HasFilter/);
+    assert.match(baselineEquivalence, /i.is_disabled IsDisabled/);
+    assert.doesNotMatch(baselineEquivalence, /LIKE N'PK\[_\]%'/, "PK classification must come from catalog flags, not names");
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(/);
+    assert.doesNotMatch(baselineEquivalence, /UPPER\(REPLACE|NormalizedDefinition/);
+    assert.match(baselineEquivalence, /Names are informational/);
+    assert.doesNotMatch(baselineEquivalence, /a\.DefaultName\s*<>\s*e\.DefaultName/);
+    assert.match(baselineEquivalence, /IsComputed|is_computed/);
+    assert.match(baselineEquivalence, /EXTRA TRIGGER/);
     assert.match(baselineEquivalence, /SELECT N'FAIL'/);
     assert.match(baselineEquivalence, /SELECT N'PASS'/);
     assert.match(baselineEquivalence, /No table data was read/);
     assert.doesNotMatch(baselineEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
     assert.doesNotMatch(baselineEquivalence, /_prisma_migrations/i);
     assert.doesNotMatch(baselineEquivalence, /\b(FROM|JOIN)\s+dbo\.(?!sys)/i);
+
+    const baselineConstraintNames = [...baseline.matchAll(/CONSTRAINT \[([^\]]+)\]/g)].map(([, name]) => name);
+    for (const name of baselineConstraintNames) {
+        assert.ok(baselineEquivalence.includes(`N'${name}'`), `baseline manifest should derive expected object ${name}`);
+    }
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
