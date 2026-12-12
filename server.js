@@ -52,10 +52,14 @@ app.use((req, res, next) => {
 // Per-request context (client IP) used by audit logging.
 app.use(requestContextMiddleware);
 
+// The refresh token travels in an httpOnly cookie, so the browser only sends it
+// cross-origin when the response allows credentials. X-CSRF-Token is the header
+// that proves a refresh came from our own page rather than another site.
 app.use(cors({
     origin: process.env.FRONTEND_URL || false,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"]
+    allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+    credentials: true
 }));
 
 app.use(express.json({ limit: "10kb" }));
