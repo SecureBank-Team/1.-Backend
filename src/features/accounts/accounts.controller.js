@@ -33,8 +33,7 @@ const isValidPositiveInteger = (value) => {
 const getAllAccounts = async (req, res) => {
     try {
         const accounts = await accountsService.getAllAccounts(
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -58,8 +57,7 @@ const getAccountById = async (req, res) => {
     try {
         const account = await accountsService.getAccountById(
             req.params.id,
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -82,7 +80,7 @@ const getAccountById = async (req, res) => {
 const getMyAccounts = async (req, res) => {
     try {
         const accounts = await accountsService.getMyAccounts(
-            req.user.UserID
+            req.user
         );
 
         return res.status(200).json({
@@ -104,23 +102,10 @@ const getMyAccounts = async (req, res) => {
 // =====================================
 const createAccount = async (req, res) => {
     try {
-        const roleId = Number(req.user.RoleID);
         const { AccountTypeID } = req.body;
+        const targetUserID = req.body.UserID;
 
-        let targetUserID;
-
-        if (roleId === 3) {
-            targetUserID = Number(req.user.UserID);
-        } else if (roleId === 1 || roleId === 2) {
-            targetUserID = Number(req.body.UserID);
-        } else {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to create accounts"
-            });
-        }
-
-        if (!isValidPositiveInteger(targetUserID)) {
+        if (targetUserID !== undefined && !isValidPositiveInteger(Number(targetUserID))) {
             return res.status(400).json({
                 success: false,
                 message: "Valid UserID is required"
@@ -135,6 +120,7 @@ const createAccount = async (req, res) => {
         }
 
         const account = await accountsService.createAccount(
+            req.user,
             targetUserID,
             AccountTypeID
         );
@@ -170,7 +156,7 @@ const updateAccount = async (req, res) => {
         const account = await accountsService.updateAccount(
             req.params.id,
             { AccountTypeID },
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -194,7 +180,7 @@ const deleteAccount = async (req, res) => {
     try {
         await accountsService.deleteAccount(
             req.params.id,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -217,7 +203,7 @@ const freezeAccount = async (req, res) => {
     try {
         const account = await accountsService.freezeAccount(
             req.params.id,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -241,7 +227,7 @@ const unfreezeAccount = async (req, res) => {
     try {
         const account = await accountsService.unfreezeAccount(
             req.params.id,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({

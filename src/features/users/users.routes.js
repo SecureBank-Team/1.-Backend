@@ -14,7 +14,7 @@ const {
 } = require("./users.controller");
 
 const { authenticateToken } = require("../auth/auth.middleware");
-const { authorizePermission } = require("../roles/roles.middleware");
+const { authorizeOperation } = require("../roles/roles.middleware");
 
 // =====================================
 // GET All Users
@@ -22,7 +22,7 @@ const { authorizePermission } = require("../roles/roles.middleware");
 router.get(
     "/",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:list", action: "list", permission: "ManageUsers" }),
     getAllUsers
 );
 
@@ -32,7 +32,7 @@ router.get(
 router.post(
     "/",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:create", action: "create", permission: "ManageUsers" }),
     createUser
 );
 
@@ -42,7 +42,7 @@ router.post(
 router.get(
     "/search",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:search-by-name", action: "read", permission: "ManageUsers" }),
     getUserByName
 );
 
@@ -52,7 +52,7 @@ router.get(
 router.get(
     "/search/email",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:search-by-email", action: "read", permission: "ManageUsers" }),
     getUserByEmail
 );
 
@@ -62,7 +62,7 @@ router.get(
 router.get(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:get-by-id", action: "read", permission: "ManageUsers" }),
     getUserById
 );
 
@@ -70,9 +70,9 @@ router.get(
 // GET Users By Role
 // =====================================
 router.get(
-    "/role/:roleId",
+    "/role/:roleKey",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:list-by-role", action: "read", permission: "ManageUsers" }),
     getUsersByRole
 );
 
@@ -82,7 +82,7 @@ router.get(
 router.put(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:update", action: "update", permission: "ManageUsers" }),
     updateUser
 );
 
@@ -92,7 +92,7 @@ router.put(
 router.delete(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageUsers"),
+    authorizeOperation({ operation: "users:delete", action: "delete", permission: "ManageUsers" }),
     deleteUser
 );
 

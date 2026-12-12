@@ -56,8 +56,7 @@ const depositController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(201).json({
@@ -100,8 +99,7 @@ const withdrawController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -161,8 +159,7 @@ const transferController = async (req, res) => {
             toAccountId,
             amount,
             description,
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({
@@ -181,10 +178,7 @@ const transferController = async (req, res) => {
 // =====================================
 const getTransactionsController = async (req, res) => {
     try {
-        const transactions = await getTransactions(
-            req.user.UserID,
-            req.user.RoleID
-        );
+        const transactions = await getTransactions(req.user);
 
         return res.status(200).json({
             success: true,
@@ -205,8 +199,7 @@ const getTransactionByIdController = async (req, res) => {
     try {
         const transaction = await getTransactionById(
             req.params.id,
-            req.user.UserID,
-            req.user.RoleID
+            req.user
         );
 
         return res.status(200).json({

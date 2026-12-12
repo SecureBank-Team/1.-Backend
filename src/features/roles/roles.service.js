@@ -1,5 +1,6 @@
 
 const rolesRepository = require("./roles.repository");
+const { assertAdmin } = require("./authorization.guard");
 
 const createError = (message, statusCode) => {
     const error = new Error(message);
@@ -79,12 +80,14 @@ const checkDuplicateRoleName = async (name, excludeId = null) => {
 };
 
 // Get all roles
-const getAllRoles = async () => {
+const getAllRoles = async (principal) => {
+    assertAdmin(principal);
     return await rolesRepository.getAllRoles();
 };
 
 // Get role by ID
-const getRoleById = async (id) => {
+const getRoleById = async (id, principal) => {
+    assertAdmin(principal);
     validateRoleId(id);
 
     const role = await rolesRepository.findRoleById(id);
@@ -97,7 +100,8 @@ const getRoleById = async (id) => {
 };
 
 // Get role by name
-const getRoleByName = async (name) => {
+const getRoleByName = async (name, principal) => {
+    assertAdmin(principal);
     if (typeof name !== "string" || !name.trim()) {
         throw createError("Role name is required", 400);
     }
@@ -113,119 +117,17 @@ const getRoleByName = async (name) => {
 
 // Create role
 const createRole = async ({ RoleName, PermissionIDs = [] } = {}) => {
-    const cleanName = validateRoleName(RoleName);
-
-    await checkDuplicateRoleName(cleanName);
-
-    const permissionIds = await validatePermissionIds(PermissionIDs);
-
-    try {
-        return await rolesRepository.createRole(
-            { RoleName: cleanName },
-            permissionIds
-        );
-    } catch (error) {
-        if (error.code === "P2002") {
-            throw createError("Role name already exists", 409);
-        }
-
-        throw error;
-    }
+    throw createError("Role management is read-only", 403);
 };
 
 // Update role
 const updateRole = async (id, data) => {
-    validateRoleId(id);
-
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-        throw createError("Invalid update data", 400);
-    }
-
-    const existingRole = await rolesRepository.roleExists(id);
-
-    if (!existingRole) {
-        throw createError("Role not found", 404);
-    }
-
-    // Protect the default Admin role
-    if (Number(id) === 1) {
-        throw createError("The default Admin role cannot be modified", 403);
-    }
-
-    const updateData = {};
-    let permissionIds;
-
-    if (data.RoleName !== undefined) {
-        const cleanName = validateRoleName(data.RoleName);
-
-        await checkDuplicateRoleName(cleanName, Number(id));
-
-        updateData.RoleName = cleanName;
-    }
-
-    if (data.PermissionIDs !== undefined) {
-        permissionIds = await validatePermissionIds(data.PermissionIDs);
-    }
-
-    if (
-        Object.keys(updateData).length === 0 &&
-        permissionIds === undefined
-    ) {
-        throw createError("No update data provided", 400);
-    }
-
-    try {
-        return await rolesRepository.updateRole(
-            id,
-            updateData,
-            permissionIds
-        );
-    } catch (error) {
-        if (error.code === "P2002") {
-            throw createError("Role name already exists", 409);
-        }
-
-        throw error;
-    }
+    throw createError("Role management is read-only", 403);
 };
 
 // Delete role
 const deleteRole = async (id) => {
-    validateRoleId(id);
-
-    const existingRole = await rolesRepository.roleExists(id);
-
-    if (!existingRole) {
-        throw createError("Role not found", 404);
-    }
-
-    // Protect the default Admin role
-    if (Number(id) === 1) {
-        throw createError("The default Admin role cannot be deleted", 403);
-    }
-
-    const usersCount = await rolesRepository.countUsersByRole(id);
-
-    if (usersCount > 0) {
-        throw createError(
-            "Cannot delete this role because users are assigned to it",
-            409
-        );
-    }
-
-    try {
-        await rolesRepository.deleteRole(id);
-        return true;
-    } catch (error) {
-        if (error.code === "P2003") {
-            throw createError(
-                "Cannot delete role because related records exist",
-                409
-            );
-        }
-
-        throw error;
-    }
+    throw createError("Role management is read-only", 403);
 };
 
 module.exports = {

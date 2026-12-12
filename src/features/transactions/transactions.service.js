@@ -1,6 +1,8 @@
 
 const prisma = require("../../../config/prisma");
 const { Prisma } = require("@prisma/client");
+const { assertAccess } = require("../roles/authorization.guard");
+const { isAdmin, getRoleKey, ROLE_KEYS } = require("../roles/authorization.policy");
 
 // =====================================
 // Helper: Create Error
@@ -14,26 +16,12 @@ const createError = (message, statusCode) => {
 // =====================================
 // Helper: Validate Requester
 // =====================================
-const validateRequester = (userId, roleId, allowedRoles = [1, 2, 3]) => {
-    const normalizedUserId = Number(userId);
-    const normalizedRoleId = Number(roleId);
-
-    if (
-        !Number.isSafeInteger(normalizedUserId) ||
-        normalizedUserId <= 0 ||
-        !Number.isInteger(normalizedRoleId)
-    ) {
+const validateRequester = (principal) => {
+    const userId = Number(principal?.UserID);
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !getRoleKey(principal)) {
         throw createError("Invalid authenticated user information", 401);
     }
-
-    if (!allowedRoles.includes(normalizedRoleId)) {
-        throw createError("You are not allowed to perform this action", 403);
-    }
-
-    return {
-        userId: normalizedUserId,
-        roleId: normalizedRoleId
-    };
+    return { userId, roleKey: getRoleKey(principal) };
 };
 
 // =====================================
@@ -80,26 +68,18 @@ const validateAmount = (amount, operation) => {
 // =====================================
 // Helper: Check Account Ownership
 // =====================================
-const checkAccountOwnership = (account, userId, roleId) => {
-
-    if (![1, 2, 3].includes(Number(roleId))) {
-        throw createError(
-            "You are not allowed to access this account",
-            403
-        );
-    }
-
-    // Customer can only access their own account
-    if (
-        Number(roleId) === 3 &&
-        Number(account.UserID) !== Number(userId)
-    ) {
-        throw createError(
-            "You are not allowed to access this account",
-            403
-        );
-    }
+const checkAccountOwnership = (account, principal, permission, operation, action) => {
+    assertAccess(principal, {
+        permission,
+        operation,
+        action,
+        ownerUserId: account?.UserID
+    });
 };
+
+const findAccountForPrincipal = (tx, accountId, principal) => isAdmin(principal)
+    ? tx.accounts.findUnique({ where: { AccountID: accountId } })
+    : tx.accounts.findFirst({ where: { AccountID: accountId, UserID: principal.UserID } });
 
 // =====================================
 // Deposit Service
@@ -108,22 +88,18 @@ const deposit = async (
     accountId,
     amount,
     description,
-    userId,
-    roleId
+    principal
 ) => {
 
-    const requester = validateRequester(userId, roleId, [1, 2, 3]);
+    const requester = validateRequester(principal);
+    assertAccess(principal, { operation: "transactions:deposit", action: "deposit", permission: "MakeDeposit" });
     const normalizedAccountId = validateAccountId(accountId);
     const depositAmount = validateAmount(amount, "deposit");
 
     return await prisma.$transaction(async (tx) => {
 
         // 1. Find account
-        const account = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedAccountId
-            }
-        });
+        const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
 
         if (!account) {
             throw createError("Account not found", 404);
@@ -132,8 +108,8 @@ const deposit = async (
         // 2. Check ownership and role
         checkAccountOwnership(
             account,
-            requester.userId,
-            requester.roleId
+            principal,
+            "MakeDeposit", "transactions:deposit", "deposit"
         );
 
         // 3. Check account status
@@ -199,22 +175,18 @@ const withdraw = async (
     accountId,
     amount,
     description,
-    userId,
-    roleId
+    principal
 ) => {
 
-    const requester = validateRequester(userId, roleId, [1, 2, 3]);
+    const requester = validateRequester(principal);
+    assertAccess(principal, { operation: "transactions:withdraw", action: "withdraw", permission: "MakeWithdrawal" });
     const normalizedAccountId = validateAccountId(accountId);
     const withdrawalAmount = validateAmount(amount, "withdrawal");
 
     return await prisma.$transaction(async (tx) => {
 
         // 1. Find account
-        const account = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedAccountId
-            }
-        });
+        const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
 
         if (!account) {
             throw createError("Account not found", 404);
@@ -223,8 +195,8 @@ const withdraw = async (
         // 2. Check ownership and role
         checkAccountOwnership(
             account,
-            requester.userId,
-            requester.roleId
+            principal,
+            "MakeWithdrawal", "transactions:withdraw", "withdraw"
         );
 
         // 3. Check account status
@@ -306,12 +278,11 @@ const transfer = async (
     toAccountId,
     amount,
     description,
-    userId,
-    roleId
+    principal
 ) => {
 
-    // Only Admin and Customer can transfer
-    const requester = validateRequester(userId, roleId, [1, 3]);
+    const requester = validateRequester(principal);
+    assertAccess(principal, { operation: "transactions:transfer", action: "transfer", permission: "MakeTransfer" });
 
     // 1. Validate account IDs
     const normalizedFromAccountId = validateAccountId(fromAccountId);
@@ -330,11 +301,7 @@ const transfer = async (
     return await prisma.$transaction(async (tx) => {
 
         // 3. Find sender
-        const sender = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedFromAccountId
-            }
-        });
+        const sender = await findAccountForPrincipal(tx, normalizedFromAccountId, principal);
 
         if (!sender) {
             throw createError("Sender account not found", 404);
@@ -343,8 +310,8 @@ const transfer = async (
         // 4. Check sender ownership
         checkAccountOwnership(
             sender,
-            requester.userId,
-            requester.roleId
+            principal,
+            "MakeTransfer", "transactions:transfer", "transfer"
         );
 
         // 5. Find receiver
@@ -480,14 +447,15 @@ const transfer = async (
 // =====================================
 // Get Transactions Service
 // =====================================
-const getTransactions = async (userId, roleId) => {
+const getTransactions = async (principal) => {
 
-    const requester = validateRequester(userId, roleId, [1, 2, 3]);
+    const requester = validateRequester(principal);
+    assertAccess(principal, { operation: "transactions:list", action: "list", permission: "ViewTransactions" });
 
     let whereCondition = {};
 
     // Customer can only see transactions related to their accounts
-    if (requester.roleId === 3) {
+    if (requester.roleKey === ROLE_KEYS.CUSTOMER) {
         whereCondition = {
             OR: [
                 {
@@ -508,7 +476,7 @@ const getTransactions = async (userId, roleId) => {
         };
     }
 
-    // Admin and Employee can see all transactions
+    // Admin and Auditor can see all transactions; Employee is unsupported.
     return await prisma.transactions.findMany({
         where: whereCondition,
 
@@ -541,11 +509,11 @@ const getTransactions = async (userId, roleId) => {
 // =====================================
 const getTransactionById = async (
     transactionId,
-    userId,
-    roleId
+    principal
 ) => {
 
-    const requester = validateRequester(userId, roleId, [1, 2, 3]);
+    const requester = validateRequester(principal);
+    assertAccess(principal, { operation: "transactions:get", action: "read", permission: "ViewTransactions" });
 
     // 1. Validate transaction ID
     if (
@@ -569,7 +537,7 @@ const getTransactionById = async (
     };
 
     // Customer can only access transactions related to their accounts
-    if (requester.roleId === 3) {
+    if (requester.roleKey === ROLE_KEYS.CUSTOMER) {
         whereCondition = {
             AND: [
                 {

@@ -24,6 +24,12 @@ const findBeneficiaryById = async (beneficiaryId) => {
     });
 };
 
+const findBeneficiaryByIdForOwner = async (beneficiaryId, userId) => {
+    return await prisma.beneficiaries.findFirst({
+        where: { BeneficiaryID: beneficiaryId, UserID: Number(userId) }
+    });
+};
+
 // =====================================
 // Find Duplicate Account Number
 // =====================================
@@ -58,29 +64,30 @@ const createBeneficiary = async (data) => {
 // =====================================
 // Update Beneficiary
 // =====================================
-const updateBeneficiary = async (beneficiaryId, data) => {
-    return await prisma.beneficiaries.update({
-        where: {
-            BeneficiaryID: beneficiaryId
-        },
+const updateBeneficiary = async (beneficiaryId, data, userId) => {
+    const result = await prisma.beneficiaries.updateMany({
+        where: { BeneficiaryID: beneficiaryId, ...(userId !== undefined && { UserID: Number(userId) }) },
         data
     });
+    if (result.count !== 1) return null;
+    return userId === undefined
+        ? prisma.beneficiaries.findUnique({ where: { BeneficiaryID: beneficiaryId } })
+        : prisma.beneficiaries.findFirst({ where: { BeneficiaryID: beneficiaryId, UserID: Number(userId) } });
 };
 
 // =====================================
 // Delete Beneficiary
 // =====================================
-const deleteBeneficiary = async (beneficiaryId) => {
-    return await prisma.beneficiaries.delete({
-        where: {
-            BeneficiaryID: beneficiaryId
-        }
+const deleteBeneficiary = async (beneficiaryId, userId) => {
+    return await prisma.beneficiaries.deleteMany({
+        where: { BeneficiaryID: beneficiaryId, ...(userId !== undefined && { UserID: Number(userId) }) }
     });
 };
 
 module.exports = {
     findAllBeneficiaries,
     findBeneficiaryById,
+    findBeneficiaryByIdForOwner,
     findByAccountNumber,
     createBeneficiary,
     updateBeneficiary,

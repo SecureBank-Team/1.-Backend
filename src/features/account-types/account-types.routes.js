@@ -8,7 +8,7 @@ const accountTypesController =
 const { authenticateToken } =
     require("../auth/auth.middleware");
 
-const { authorizePermission } =
+const { authorizeOperation } =
     require("../roles/roles.middleware");
 
 // =====================================
@@ -17,7 +17,7 @@ const { authorizePermission } =
 router.get(
     "/",
     authenticateToken,
-    authorizePermission("ViewAccounts"),
+    authorizeOperation({ operation: "account-types:list", action: "list", permission: "ViewAccounts" }),
     accountTypesController.getAllAccountTypes
 );
 
@@ -27,7 +27,7 @@ router.get(
 router.get(
     "/:id",
     authenticateToken,
-    authorizePermission("ViewAccounts"),
+    authorizeOperation({ operation: "account-types:get", action: "read", permission: "ViewAccounts" }),
     accountTypesController.getAccountTypeById
 );
 
@@ -37,7 +37,7 @@ router.get(
 router.post(
     "/",
     authenticateToken,
-    authorizePermission("ManageAccountTypes"),
+    authorizeOperation({ operation: "account-types:create", action: "create", permission: "ManageAccountTypes" }),
     accountTypesController.createAccountType
 );
 
@@ -47,7 +47,7 @@ router.post(
 router.put(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageAccountTypes"),
+    authorizeOperation({ operation: "account-types:update", action: "update", permission: "ManageAccountTypes" }),
     accountTypesController.updateAccountType
 );
 
@@ -57,7 +57,7 @@ router.put(
 router.patch(
     "/:id/deactivate",
     authenticateToken,
-    authorizePermission("ManageAccountTypes"),
+    authorizeOperation({ operation: "account-types:deactivate", action: "deactivate", permission: "ManageAccountTypes" }),
     accountTypesController.deactivateAccountType
 );
 
@@ -67,7 +67,7 @@ router.patch(
 router.patch(
     "/:id/activate",
     authenticateToken,
-    authorizePermission("ManageAccountTypes"),
+    authorizeOperation({ operation: "account-types:activate", action: "activate", permission: "ManageAccountTypes" }),
     accountTypesController.activateAccountType
 );
 

@@ -6,7 +6,7 @@ const usersService = require("./users.service");
 // =====================================
 const getAllUsers = async (req, res) => {
     try {
-        const users = await usersService.getAllUsers();
+        const users = await usersService.getAllUsers(req.user);
 
         res.status(200).json({
             success: true,
@@ -36,7 +36,7 @@ const createUser = async (req, res) => {
             Email,
             Password,
             Phone
-        });
+        }, req.user);
 
         res.status(201).json({
             success: true,
@@ -63,7 +63,7 @@ const getUserByName = async (req, res) => {
     try {
         const { name } = req.query;
 
-        const users = await usersService.getUserByName(name);
+        const users = await usersService.getUserByName(name, req.user);
 
         res.status(200).json({
             success: true,
@@ -90,7 +90,7 @@ const getUserByEmail = async (req, res) => {
     try {
         const { email } = req.query;
 
-        const users = await usersService.getUserByEmail(email);
+        const users = await usersService.getUserByEmail(email, req.user);
 
         res.status(200).json({
             success: true,
@@ -117,7 +117,7 @@ const getUserById = async (req, res) => {
     try {
         const { id } = req.params;
 
-        const user = await usersService.getUserById(id);
+        const user = await usersService.getUserById(id, req.user);
 
         res.status(200).json({
             success: true,
@@ -141,9 +141,9 @@ const getUserById = async (req, res) => {
 // =====================================
 const getUsersByRole = async (req, res) => {
     try {
-        const { roleId } = req.params;
+        const { roleKey } = req.params;
 
-        const users = await usersService.getUsersByRole(roleId);
+        const users = await usersService.getUsersByRole(roleKey, req.user);
 
         res.status(200).json({
             success: true,

@@ -5,13 +5,13 @@ const router = express.Router();
 const rolesController = require("./roles.controller");
 
 const { authenticateToken } = require("../auth/auth.middleware");
-const { authorizePermission } = require("./roles.middleware");
+const { authorizeOperation, denyRoleMutation } = require("./roles.middleware");
 
 // Get all roles
 router.get(
     "/",
     authenticateToken,
-    authorizePermission("ManageRoles"),
+    authorizeOperation({ operation: "roles:list", action: "read", permission: "ManageRoles" }),
     rolesController.getAllRoles
 );
 
@@ -19,7 +19,7 @@ router.get(
 router.get(
     "/name/:name",
     authenticateToken,
-    authorizePermission("ManageRoles"),
+    authorizeOperation({ operation: "roles:get-by-name", action: "read", permission: "ManageRoles" }),
     rolesController.getRoleByName
 );
 
@@ -27,7 +27,7 @@ router.get(
 router.get(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageRoles"),
+    authorizeOperation({ operation: "roles:get-by-id", action: "read", permission: "ManageRoles" }),
     rolesController.getRoleById
 );
 
@@ -35,24 +35,21 @@ router.get(
 router.post(
     "/",
     authenticateToken,
-    authorizePermission("ManageRoles"),
-    rolesController.createRole
+    denyRoleMutation
 );
 
 // Update role
 router.put(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageRoles"),
-    rolesController.updateRole
+    denyRoleMutation
 );
 
 // Delete role
 router.delete(
     "/:id",
     authenticateToken,
-    authorizePermission("ManageRoles"),
-    rolesController.deleteRole
+    denyRoleMutation
 );
 
 module.exports = router;

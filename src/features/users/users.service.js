@@ -2,6 +2,11 @@
 const usersRepository = require("./users.repository");
 const rolesRepository = require("../roles/roles.repository");
 const bcrypt = require("bcrypt");
+const { assertAccess, assertAdmin } = require("../roles/authorization.guard");
+const { ROLE_KEYS } = require("../roles/authorization.policy");
+
+const checkOperation = (principal, operation, action) =>
+    assertAccess(principal, { operation, action, permission: "ManageUsers" });
 
 // =====================================
 // Helper: Create Error
@@ -15,14 +20,16 @@ const createError = (message, statusCode) => {
 // =====================================
 // Get All Users
 // =====================================
-const getAllUsers = async () => {
+const getAllUsers = async (principal) => {
+    checkOperation(principal, "users:list", "list");
     return await usersRepository.getAllUsers();
 };
 
 // =====================================
 // Create New User
 // =====================================
-const createUser = async ({ FullName, Email, Password, Phone }) => {
+const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
+    checkOperation(principal, "users:create", "create");
 
     if (
         !FullName ||
@@ -50,9 +57,9 @@ const createUser = async ({ FullName, Email, Password, Phone }) => {
     }
 
     // Users API can only create Customer accounts
-    const customerRole = await rolesRepository.roleExists(3);
+    const customerRole = await rolesRepository.findRoleByNormalizedName("Customer");
 
-    if (!customerRole) {
+    if (!customerRole || customerRole.RoleKey !== ROLE_KEYS.CUSTOMER) {
         throw createError(
             "Default Customer role does not exist",
             500
@@ -67,7 +74,7 @@ const createUser = async ({ FullName, Email, Password, Phone }) => {
             Email: cleanEmail,
             PasswordHash: passwordHash,
             Phone: Phone || null,
-            RoleID: 3,
+            RoleID: customerRole.RoleID,
             IsActive: true
         });
 
@@ -83,7 +90,8 @@ const createUser = async ({ FullName, Email, Password, Phone }) => {
 // =====================================
 // Get User By Name
 // =====================================
-const getUserByName = async (name) => {
+const getUserByName = async (name, principal) => {
+    checkOperation(principal, "users:search-by-name", "read");
 
     if (!name || typeof name !== "string" || !name.trim()) {
         throw createError("User name is required", 400);
@@ -95,7 +103,8 @@ const getUserByName = async (name) => {
 // =====================================
 // Get User By Email
 // =====================================
-const getUserByEmail = async (email) => {
+const getUserByEmail = async (email, principal) => {
+    checkOperation(principal, "users:search-by-email", "read");
 
     if (!email || typeof email !== "string" || !email.trim()) {
         throw createError("Email is required", 400);
@@ -109,7 +118,8 @@ const getUserByEmail = async (email) => {
 // =====================================
 // Get User By ID
 // =====================================
-const getUserById = async (id) => {
+const getUserById = async (id, principal) => {
+    checkOperation(principal, "users:get-by-id", "read");
 
     if (!id || !/^\d+$/.test(String(id))) {
         throw createError("Invalid user ID", 400);
@@ -127,19 +137,17 @@ const getUserById = async (id) => {
 // =====================================
 // Get Users By Role
 // =====================================
-const getUsersByRole = async (roleId) => {
-
-    if (!roleId || !/^\d+$/.test(String(roleId))) {
-        throw createError("Invalid role ID", 400);
-    }
-
-    return await usersRepository.findUsersByRole(roleId);
+const getUsersByRole = async (roleKey, principal) => {
+    checkOperation(principal, "users:list-by-role", "read");
+    if (!Object.values(ROLE_KEYS).includes(roleKey)) throw createError("Unsupported role key", 400);
+    return await usersRepository.findUsersByRole(roleKey);
 };
 
 // =====================================
 // Update User
 // =====================================
 const updateUser = async (id, data, requester) => {
+    checkOperation(requester, "users:update", "update");
 
     // Validate User ID
     if (!id || !/^\d+$/.test(String(id))) {
@@ -179,9 +187,9 @@ const updateUser = async (id, data, requester) => {
     }
 
     // Protect existing Admin accounts
-    if (existingUser.RoleID === 1) {
+    if (existingUser.Roles?.RoleKey === ROLE_KEYS.ADMIN) {
 
-        if (RoleID !== undefined && Number(RoleID) !== 1) {
+        if (RoleID !== undefined) {
             throw createError("Admin role cannot be changed", 403);
         }
 
@@ -243,22 +251,16 @@ const updateUser = async (id, data, requester) => {
             throw createError("Invalid role ID", 400);
         }
 
-        // Prevent assigning Admin role through Users API
-        if (
-            Number(RoleID) === 1 &&
-            existingUser.RoleID !== 1
-        ) {
-            throw createError(
-                "Admin accounts cannot be created or assigned through Users API",
-                403
-            );
+        const targetRole = await rolesRepository.findRoleByIdWithKey(Number(RoleID));
+        if (!targetRole) {
+            throw createError("Role not found", 404);
         }
 
-        const existingRole =
-            await rolesRepository.roleExists(Number(RoleID));
-
-        if (!existingRole) {
-            throw createError("Role not found", 404);
+        if (!Object.values(ROLE_KEYS).includes(targetRole.RoleKey)) {
+            throw createError("Unsupported roles cannot be assigned", 403);
+        }
+        if (targetRole.RoleKey === ROLE_KEYS.ADMIN && existingUser.Roles?.RoleKey !== ROLE_KEYS.ADMIN) {
+            throw createError("Admin accounts cannot be assigned through Users API", 403);
         }
 
         updateData.RoleID = Number(RoleID);
@@ -302,6 +304,7 @@ const updateUser = async (id, data, requester) => {
 // Delete User
 // =====================================
 const deleteUser = async (id, requester) => {
+    checkOperation(requester, "users:delete", "delete");
 
     // Validate User ID
     if (!id || !/^\d+$/.test(String(id))) {
@@ -326,7 +329,7 @@ const deleteUser = async (id, requester) => {
     }
 
     // Protect Admin accounts
-    if (existingUser.RoleID === 1) {
+    if (existingUser.Roles?.RoleKey === ROLE_KEYS.ADMIN) {
         throw createError("Admin account cannot be deleted", 403);
     }
 

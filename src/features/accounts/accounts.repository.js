@@ -39,6 +39,16 @@ const getAccountById = async (accountId) => {
     });
 };
 
+const getAccountByIdForOwner = async (accountId, userId) => {
+    return await prisma.accounts.findFirst({
+        where: {
+            AccountID: BigInt(accountId),
+            UserID: Number(userId)
+        },
+        include: accountInclude
+    });
+};
+
 // =====================================
 // Get My Accounts
 // =====================================
@@ -66,7 +76,6 @@ const findUserById = async (userId) => {
         },
         select: {
             UserID: true,
-            RoleID: true,
             IsActive: true
         }
     });
@@ -198,6 +207,7 @@ const unfreezeAccount = async (accountId) => {
 module.exports = {
     getAllAccounts,
     getAccountById,
+    getAccountByIdForOwner,
     getMyAccounts,
     findUserById,
     findAccountTypeById,

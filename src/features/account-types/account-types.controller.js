@@ -27,7 +27,7 @@ const getAllAccountTypes = async (req, res) => {
     try {
         const accountTypes =
             await accountTypesService.getAllAccountTypes(
-                req.user.RoleID
+                req.user
             );
 
         return res.status(200).json({
@@ -48,7 +48,7 @@ const getAccountTypeById = async (req, res) => {
         const accountType =
             await accountTypesService.getAccountTypeById(
                 req.params.id,
-                req.user.RoleID
+                req.user
             );
 
         return res.status(200).json({
@@ -67,7 +67,8 @@ const createAccountType = async (req, res) => {
     try {
         const accountType =
             await accountTypesService.createAccountType(
-                req.body
+                req.body,
+                req.user
             );
 
         return res.status(201).json({
@@ -88,7 +89,8 @@ const updateAccountType = async (req, res) => {
         const accountType =
             await accountTypesService.updateAccountType(
                 req.params.id,
-                req.body
+                req.body,
+                req.user
             );
 
         return res.status(200).json({
@@ -108,7 +110,8 @@ const deactivateAccountType = async (req, res) => {
     try {
         const accountType =
             await accountTypesService.deactivateAccountType(
-                req.params.id
+                req.params.id,
+                req.user
             );
 
         return res.status(200).json({
@@ -128,7 +131,8 @@ const activateAccountType = async (req, res) => {
     try {
         const accountType =
             await accountTypesService.activateAccountType(
-                req.params.id
+                req.params.id,
+                req.user
             );
 
         return res.status(200).json({

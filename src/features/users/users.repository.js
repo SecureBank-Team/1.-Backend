@@ -104,7 +104,8 @@ const findUserById = async (id) => {
             Phone: true,
             RoleID: true,
             IsActive: true,
-            CreatedAt: true
+            CreatedAt: true,
+            Roles: { select: { RoleKey: true } }
         }
     });
 };
@@ -112,10 +113,10 @@ const findUserById = async (id) => {
 // =====================================
 // Find Users By Role
 // =====================================
-const findUsersByRole = async (roleId) => {
+const findUsersByRole = async (roleKey) => {
     return await prisma.users.findMany({
         where: {
-            RoleID: Number(roleId)
+            Roles: { is: { RoleKey: roleKey } }
         },
         select: {
             UserID: true,

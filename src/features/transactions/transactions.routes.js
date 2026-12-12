@@ -3,7 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const { authenticateToken } = require("../auth/auth.middleware");
-const { authorizePermission } = require("../roles/roles.middleware");
+const { authorizeOperation } = require("../roles/roles.middleware");
 
 const {
     depositController,
@@ -17,7 +17,7 @@ const {
 router.post(
     "/deposit",
     authenticateToken,
-    authorizePermission("MakeDeposit"),
+    authorizeOperation({ operation: "transactions:deposit", action: "deposit", permission: "MakeDeposit" }),
     depositController
 );
 
@@ -25,7 +25,7 @@ router.post(
 router.post(
     "/withdraw",
     authenticateToken,
-    authorizePermission("MakeWithdrawal"),
+    authorizeOperation({ operation: "transactions:withdraw", action: "withdraw", permission: "MakeWithdrawal" }),
     withdrawController
 );
 
@@ -33,7 +33,7 @@ router.post(
 router.post(
     "/transfer",
     authenticateToken,
-    authorizePermission("MakeTransfer"),
+    authorizeOperation({ operation: "transactions:transfer", action: "transfer", permission: "MakeTransfer" }),
     transferController
 );
 
@@ -41,7 +41,7 @@ router.post(
 router.get(
     "/history",
     authenticateToken,
-    authorizePermission("ViewTransactions"),
+    authorizeOperation({ operation: "transactions:list", action: "list", permission: "ViewTransactions" }),
     getTransactionsController
 );
 
@@ -50,7 +50,7 @@ router.get(
 router.get(
     "/:id",
     authenticateToken,
-    authorizePermission("ViewTransactions"),
+    authorizeOperation({ operation: "transactions:get", action: "read", permission: "ViewTransactions" }),
     getTransactionByIdController
 );
 

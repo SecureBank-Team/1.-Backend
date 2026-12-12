@@ -8,18 +8,18 @@ const beneficiariesController =
 const { authenticateToken } =
     require("../auth/auth.middleware");
 
-const { authorizePermission } =
+const { authorizeOperation } =
     require("../roles/roles.middleware");
 
 // All routes require authentication and permission
 router.use(authenticateToken);
-router.use(authorizePermission("ManageBeneficiaries"));
 
 // =====================================
 // Get All Beneficiaries
 // =====================================
 router.get(
     "/",
+    authorizeOperation({ operation: "beneficiaries:list", action: "list", permission: "ManageBeneficiaries" }),
     beneficiariesController.getAllBeneficiaries
 );
 
@@ -28,6 +28,7 @@ router.get(
 // =====================================
 router.get(
     "/:id",
+    authorizeOperation({ operation: "beneficiaries:get", action: "read", permission: "ManageBeneficiaries" }),
     beneficiariesController.getBeneficiaryById
 );
 
@@ -36,6 +37,7 @@ router.get(
 // =====================================
 router.post(
     "/",
+    authorizeOperation({ operation: "beneficiaries:create", action: "create", permission: "ManageBeneficiaries" }),
     beneficiariesController.createBeneficiary
 );
 
@@ -44,6 +46,7 @@ router.post(
 // =====================================
 router.put(
     "/:id",
+    authorizeOperation({ operation: "beneficiaries:update", action: "update", permission: "ManageBeneficiaries" }),
     beneficiariesController.updateBeneficiary
 );
 
@@ -52,6 +55,7 @@ router.put(
 // =====================================
 router.delete(
     "/:id",
+    authorizeOperation({ operation: "beneficiaries:delete", action: "delete", permission: "ManageBeneficiaries" }),
     beneficiariesController.deleteBeneficiary
 );
 

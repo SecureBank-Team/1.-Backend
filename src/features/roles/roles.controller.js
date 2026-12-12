@@ -4,7 +4,7 @@ const rolesService = require("./roles.service");
 // Get all roles
 const getAllRoles = async (req, res) => {
     try {
-        const roles = await rolesService.getAllRoles();
+        const roles = await rolesService.getAllRoles(req.user);
 
         return res.status(200).json({
             success: true,
@@ -24,7 +24,7 @@ const getAllRoles = async (req, res) => {
 // Get role by ID
 const getRoleById = async (req, res) => {
     try {
-        const role = await rolesService.getRoleById(req.params.id);
+        const role = await rolesService.getRoleById(req.params.id, req.user);
 
         return res.status(200).json({
             success: true,
@@ -41,7 +41,7 @@ const getRoleById = async (req, res) => {
 // Get role by name
 const getRoleByName = async (req, res) => {
     try {
-        const role = await rolesService.getRoleByName(req.params.name);
+        const role = await rolesService.getRoleByName(req.params.name, req.user);
 
         return res.status(200).json({
             success: true,
