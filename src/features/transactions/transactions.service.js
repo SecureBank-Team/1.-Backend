@@ -84,99 +84,207 @@ const findAccountForPrincipal = (tx, accountId, principal) => isAdmin(principal)
     : tx.accounts.findFirst({ where: { AccountID: accountId, UserID: principal.UserID } });
 
 // =====================================
+// Idempotency Helpers
+// =====================================
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,64}$/;
+const IDEMPOTENCY_KEY_COLUMN_LENGTH = 96;
+
+// Field allowlists. The recipient's balance and UserID must never leave the
+// transfer response.
+const SENDER_ACCOUNT_SELECT = {
+    AccountID: true,
+    AccountNumber: true,
+    Balance: true,
+    CurrencyCode: true,
+    AccountStatus: true
+};
+
+const COUNTERPARTY_ACCOUNT_SELECT = {
+    AccountID: true,
+    AccountNumber: true,
+    AccountStatus: true
+};
+
+// Stored as "<UserId>:<client key>", so the filtered unique index on
+// Transactions.IdempotencyKey scopes a key to the user that sent it and one
+// customer can never collide with another customer's key.
+const buildIdempotencyStorageKey = (idempotencyKey, userId) => {
+    if (idempotencyKey === undefined || idempotencyKey === null) return null;
+
+    if (typeof idempotencyKey !== "string") {
+        throw createError("Idempotency-Key must be a single string header", 400);
+    }
+
+    const key = idempotencyKey.trim();
+
+    if (!key) return null;
+
+    if (!IDEMPOTENCY_KEY_PATTERN.test(key)) {
+        throw createError(
+            "Idempotency-Key must be 8 to 64 characters of letters, digits, dot, colon, underscore or hyphen",
+            400
+        );
+    }
+
+    const storageKey = `${Number(userId)}:${key}`;
+
+    if (storageKey.length > IDEMPOTENCY_KEY_COLUMN_LENGTH) {
+        throw createError("Idempotency-Key is too long", 400);
+    }
+
+    return storageKey;
+};
+
+const findReplayTransaction = async (tx, storageKey) => {
+    if (!storageKey) return null;
+
+    return await tx.transactions.findFirst({
+        where: { IdempotencyKey: storageKey }
+    });
+};
+
+// Two concurrent requests can pass the replay check together. The unique index
+// then rejects the second insert, so the winner's transaction is returned
+// instead of an error.
+const replayAfterIdempotencyConflict = async (error, storageKey, buildResponse) => {
+    if (!storageKey || error?.code !== "P2002") return null;
+
+    return await prisma.$transaction(async (tx) => {
+        const replay = await findReplayTransaction(tx, storageKey);
+
+        return replay ? await buildResponse(tx, replay) : null;
+    });
+};
+
+const buildDepositResponse = async (tx, transaction) => ({
+    account: await tx.accounts.findUnique({
+        where: { AccountID: transaction.ToAccountID }
+    }),
+    transaction
+});
+
+const buildWithdrawalResponse = async (tx, transaction) => ({
+    account: await tx.accounts.findUnique({
+        where: { AccountID: transaction.FromAccountID }
+    }),
+    transaction
+});
+
+const buildTransferResponse = async (tx, transaction) => ({
+    sender: await tx.accounts.findUnique({
+        where: { AccountID: transaction.FromAccountID },
+        select: SENDER_ACCOUNT_SELECT
+    }),
+    receiver: await tx.accounts.findUnique({
+        where: { AccountID: transaction.ToAccountID },
+        select: COUNTERPARTY_ACCOUNT_SELECT
+    }),
+    transaction
+});
+
+// =====================================
 // Deposit Service
 // =====================================
 const deposit = async (
     accountId,
     amount,
     description,
-    principal
+    principal,
+    idempotencyKey
 ) => {
 
     const requester = validateRequester(principal);
     assertAccess(principal, { operation: "transactions:deposit", action: "deposit", permission: "MakeDeposit" });
     const normalizedAccountId = validateAccountId(accountId);
     const depositAmount = validateAmount(amount, "deposit");
+    const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
-    return await prisma.$transaction(async (tx) => {
+    try {
+        return await prisma.$transaction(async (tx) => {
 
-        // 1. Find account
-        const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
+            // 0. A retried request returns the transaction its key already created
+            const replay = await findReplayTransaction(tx, storageKey);
 
-        if (!account) {
-            throw createError("Account not found", 404);
-        }
+            if (replay) {
+                return await buildDepositResponse(tx, replay);
+            }
 
-        // 2. Check ownership and role
-        checkAccountOwnership(
-            account,
-            principal,
-            "MakeDeposit", "transactions:deposit", "deposit"
-        );
+            // 1. Find account
+            const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
 
-        // 3. Check account status
-        if (account.AccountStatus !== "Active") {
-            throw createError("Account is not active", 409);
-        }
+            if (!account) {
+                throw createError("Account not found", 404);
+            }
 
-        // 4. Update balance only if account is still active
-        const updateResult = await tx.accounts.updateMany({
-            where: {
-                AccountID: normalizedAccountId,
-                AccountStatus: "Active"
-            },
-            data: {
-                Balance: {
-                    increment: depositAmount
+            // 2. Check ownership and role
+            checkAccountOwnership(
+                account,
+                principal,
+                "MakeDeposit", "transactions:deposit", "deposit"
+            );
+
+            // 3. Check account status
+            if (account.AccountStatus !== "Active") {
+                throw createError("Account is not active", 409);
+            }
+
+            // 4. Update balance only if account is still active
+            const updateResult = await tx.accounts.updateMany({
+                where: {
+                    AccountID: normalizedAccountId,
+                    AccountStatus: "Active"
+                },
+                data: {
+                    Balance: {
+                        increment: depositAmount
+                    }
                 }
+            });
+
+            if (updateResult.count !== 1) {
+                throw createError("Account is not active", 409);
             }
+
+            // 5. Create transaction
+            const transaction = await tx.transactions.create({
+                data: {
+                    ToAccountID: normalizedAccountId,
+                    TransactionType: "Deposit",
+                    Amount: depositAmount,
+                    Description: description || "Account Deposit",
+                    IdempotencyKey: storageKey
+                }
+            });
+
+            // 6. Create ledger entry
+            await tx.transactionLedger.create({
+                data: {
+                    TransactionID: transaction.TransactionID,
+                    AccountID: normalizedAccountId,
+                    EntryType: "Credit",
+                    Amount: depositAmount
+                }
+            });
+
+            // 7. Audit entry inside the same transaction as the money movement
+            await writeAuditLog(tx, {
+                userId: requester.userId,
+                actionType: AUDIT_ACTIONS.DEPOSIT,
+                tableName: "Transactions",
+                recordId: transaction.TransactionID,
+                details: `Deposit of ${depositAmount.toString()} to account ${normalizedAccountId.toString()}`
+            });
+
+            // 8. Return the stored transaction and the caller's account
+            return await buildDepositResponse(tx, transaction);
         });
+    } catch (error) {
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildDepositResponse);
 
-        if (updateResult.count !== 1) {
-            throw createError("Account is not active", 409);
-        }
+        if (replay) return replay;
 
-        // 5. Create transaction
-        const transaction = await tx.transactions.create({
-            data: {
-                ToAccountID: normalizedAccountId,
-                TransactionType: "Deposit",
-                Amount: depositAmount,
-                Description: description || "Account Deposit"
-            }
-        });
-
-        // 6. Create ledger entry
-        await tx.transactionLedger.create({
-            data: {
-                TransactionID: transaction.TransactionID,
-                AccountID: normalizedAccountId,
-                EntryType: "Credit",
-                Amount: depositAmount
-            }
-        });
-
-        // 7. Audit entry inside the same transaction as the money movement
-        await writeAuditLog(tx, {
-            userId: requester.userId,
-            actionType: AUDIT_ACTIONS.DEPOSIT,
-            tableName: "Transactions",
-            recordId: transaction.TransactionID,
-            details: `Deposit of ${depositAmount.toString()} to account ${normalizedAccountId.toString()}`
-        });
-
-        // 8. Get updated account
-        const updatedAccount = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedAccountId
-            }
-        });
-
-        return {
-            account: updatedAccount,
-            transaction
-        };
-    });
+        throw error;
+    }
 };
 
 // =====================================
@@ -186,108 +294,117 @@ const withdraw = async (
     accountId,
     amount,
     description,
-    principal
+    principal,
+    idempotencyKey
 ) => {
 
     const requester = validateRequester(principal);
     assertAccess(principal, { operation: "transactions:withdraw", action: "withdraw", permission: "MakeWithdrawal" });
     const normalizedAccountId = validateAccountId(accountId);
     const withdrawalAmount = validateAmount(amount, "withdrawal");
+    const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
-    return await prisma.$transaction(async (tx) => {
+    try {
+        return await prisma.$transaction(async (tx) => {
 
-        // 1. Find account
-        const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
+            // 0. A retried request returns the transaction its key already created
+            const replay = await findReplayTransaction(tx, storageKey);
 
-        if (!account) {
-            throw createError("Account not found", 404);
-        }
-
-        // 2. Check ownership and role
-        checkAccountOwnership(
-            account,
-            principal,
-            "MakeWithdrawal", "transactions:withdraw", "withdraw"
-        );
-
-        // 3. Check account status
-        if (account.AccountStatus !== "Active") {
-            throw createError("Account is not active", 409);
-        }
-
-        // 4. Check balance
-        if (
-            new Prisma.Decimal(account.Balance)
-                .lessThan(withdrawalAmount)
-        ) {
-            throw createError("Insufficient balance", 409);
-        }
-
-        // 5. Atomically deduct balance
-        // The balance condition prevents concurrent overdrafts
-        const updateResult = await tx.accounts.updateMany({
-            where: {
-                AccountID: normalizedAccountId,
-                AccountStatus: "Active",
-                Balance: {
-                    gte: withdrawalAmount
-                }
-            },
-            data: {
-                Balance: {
-                    decrement: withdrawalAmount
-                }
+            if (replay) {
+                return await buildWithdrawalResponse(tx, replay);
             }
-        });
 
-        if (updateResult.count !== 1) {
-            throw createError(
-                "Insufficient balance or account is not active",
-                409
+            // 1. Find account
+            const account = await findAccountForPrincipal(tx, normalizedAccountId, principal);
+
+            if (!account) {
+                throw createError("Account not found", 404);
+            }
+
+            // 2. Check ownership and role
+            checkAccountOwnership(
+                account,
+                principal,
+                "MakeWithdrawal", "transactions:withdraw", "withdraw"
             );
-        }
 
-        // 6. Create transaction
-        const transaction = await tx.transactions.create({
-            data: {
-                FromAccountID: normalizedAccountId,
-                TransactionType: "Withdrawal",
-                Amount: withdrawalAmount,
-                Description: description || "Account Withdrawal"
+            // 3. Check account status
+            if (account.AccountStatus !== "Active") {
+                throw createError("Account is not active", 409);
             }
-        });
 
-        // 7. Create ledger entry
-        await tx.transactionLedger.create({
-            data: {
-                TransactionID: transaction.TransactionID,
-                AccountID: normalizedAccountId,
-                EntryType: "Debit",
-                Amount: withdrawalAmount
+            // 4. Check balance
+            if (
+                new Prisma.Decimal(account.Balance)
+                    .lessThan(withdrawalAmount)
+            ) {
+                throw createError("Insufficient balance", 409);
             }
-        });
 
-        // 8. Audit entry inside the same transaction as the money movement
-        await writeAuditLog(tx, {
-            userId: requester.userId,
-            actionType: AUDIT_ACTIONS.WITHDRAWAL,
-            tableName: "Transactions",
-            recordId: transaction.TransactionID,
-            details: `Withdrawal of ${withdrawalAmount.toString()} from account ${normalizedAccountId.toString()}`
-        });
+            // 5. Atomically deduct balance
+            // The balance condition prevents concurrent overdrafts
+            const updateResult = await tx.accounts.updateMany({
+                where: {
+                    AccountID: normalizedAccountId,
+                    AccountStatus: "Active",
+                    Balance: {
+                        gte: withdrawalAmount
+                    }
+                },
+                data: {
+                    Balance: {
+                        decrement: withdrawalAmount
+                    }
+                }
+            });
 
-        // 9. Get updated account
-        const updatedAccount = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedAccountId
+            if (updateResult.count !== 1) {
+                throw createError(
+                    "Insufficient balance or account is not active",
+                    409
+                );
             }
-        });
 
-        return {
-            account: updatedAccount,
-            transaction
-        };
-    });
+            // 6. Create transaction
+            const transaction = await tx.transactions.create({
+                data: {
+                    FromAccountID: normalizedAccountId,
+                    TransactionType: "Withdrawal",
+                    Amount: withdrawalAmount,
+                    Description: description || "Account Withdrawal",
+                    IdempotencyKey: storageKey
+                }
+            });
+
+            // 7. Create ledger entry
+            await tx.transactionLedger.create({
+                data: {
+                    TransactionID: transaction.TransactionID,
+                    AccountID: normalizedAccountId,
+                    EntryType: "Debit",
+                    Amount: withdrawalAmount
+                }
+            });
+
+            // 8. Audit entry inside the same transaction as the money movement
+            await writeAuditLog(tx, {
+                userId: requester.userId,
+                actionType: AUDIT_ACTIONS.WITHDRAWAL,
+                tableName: "Transactions",
+                recordId: transaction.TransactionID,
+                details: `Withdrawal of ${withdrawalAmount.toString()} from account ${normalizedAccountId.toString()}`
+            });
+
+            // 9. Return the stored transaction and the caller's account
+            return await buildWithdrawalResponse(tx, transaction);
+        });
+    } catch (error) {
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildWithdrawalResponse);
+
+        if (replay) return replay;
+
+        throw error;
+    }
 };
 
 // =====================================
@@ -298,7 +415,8 @@ const transfer = async (
     toAccountId,
     amount,
     description,
-    principal
+    principal,
+    idempotencyKey
 ) => {
 
     const requester = validateRequester(principal);
@@ -317,183 +435,161 @@ const transfer = async (
 
     // 2. Validate amount
     const transferAmount = validateAmount(amount, "transfer");
+    const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
-    return await prisma.$transaction(async (tx) => {
+    try {
+        return await prisma.$transaction(async (tx) => {
 
-        // 3. Find sender
-        const sender = await findAccountForPrincipal(tx, normalizedFromAccountId, principal);
+            // 3. A retried request returns the transaction its key already created
+            const replay = await findReplayTransaction(tx, storageKey);
 
-        if (!sender) {
-            throw createError("Sender account not found", 404);
-        }
-
-        // 4. Check sender ownership
-        checkAccountOwnership(
-            sender,
-            principal,
-            "MakeTransfer", "transactions:transfer", "transfer"
-        );
-
-        // 5. Find receiver
-        const receiver = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedToAccountId
+            if (replay) {
+                return await buildTransferResponse(tx, replay);
             }
-        });
 
-        if (!receiver) {
-            throw createError("Receiver account not found", 404);
-        }
+            // 4. Find sender
+            const sender = await findAccountForPrincipal(tx, normalizedFromAccountId, principal);
 
-        // 6. Check account status
-        if (
-            sender.AccountStatus !== "Active" ||
-            receiver.AccountStatus !== "Active"
-        ) {
-            throw createError(
-                "Both accounts must be active",
-                409
+            if (!sender) {
+                throw createError("Sender account not found", 404);
+            }
+
+            // 5. Check sender ownership
+            checkAccountOwnership(
+                sender,
+                principal,
+                "MakeTransfer", "transactions:transfer", "transfer"
             );
-        }
 
-        // 7. Check currency
-        if (sender.CurrencyCode !== receiver.CurrencyCode) {
-            throw createError("Currency mismatch", 400);
-        }
-
-        // 8. Check balance
-        if (
-            new Prisma.Decimal(sender.Balance)
-                .lessThan(transferAmount)
-        ) {
-            throw createError("Insufficient balance", 409);
-        }
-
-        // 9. Deduct from sender atomically
-        const senderUpdate = await tx.accounts.updateMany({
-            where: {
-                AccountID: normalizedFromAccountId,
-                AccountStatus: "Active",
-                Balance: {
-                    gte: transferAmount
+            // 6. Find receiver
+            const receiver = await tx.accounts.findUnique({
+                where: {
+                    AccountID: normalizedToAccountId
                 }
-            },
-            data: {
-                Balance: {
-                    decrement: transferAmount
+            });
+
+            if (!receiver) {
+                throw createError("Receiver account not found", 404);
+            }
+
+            // 7. Check account status
+            if (
+                sender.AccountStatus !== "Active" ||
+                receiver.AccountStatus !== "Active"
+            ) {
+                throw createError(
+                    "Both accounts must be active",
+                    409
+                );
+            }
+
+            // 8. Check currency
+            if (sender.CurrencyCode !== receiver.CurrencyCode) {
+                throw createError("Currency mismatch", 400);
+            }
+
+            // 9. Check balance
+            if (
+                new Prisma.Decimal(sender.Balance)
+                    .lessThan(transferAmount)
+            ) {
+                throw createError("Insufficient balance", 409);
+            }
+
+            // 10. Deduct from sender atomically
+            const senderUpdate = await tx.accounts.updateMany({
+                where: {
+                    AccountID: normalizedFromAccountId,
+                    AccountStatus: "Active",
+                    Balance: {
+                        gte: transferAmount
+                    }
+                },
+                data: {
+                    Balance: {
+                        decrement: transferAmount
+                    }
                 }
+            });
+
+            if (senderUpdate.count !== 1) {
+                throw createError(
+                    "Insufficient balance or sender account is not active",
+                    409
+                );
             }
-        });
 
-        if (senderUpdate.count !== 1) {
-            throw createError(
-                "Insufficient balance or sender account is not active",
-                409
-            );
-        }
-
-        // 10. Add to receiver only if still active
-        const receiverUpdate = await tx.accounts.updateMany({
-            where: {
-                AccountID: normalizedToAccountId,
-                AccountStatus: "Active"
-            },
-            data: {
-                Balance: {
-                    increment: transferAmount
+            // 11. Add to receiver only if still active
+            const receiverUpdate = await tx.accounts.updateMany({
+                where: {
+                    AccountID: normalizedToAccountId,
+                    AccountStatus: "Active"
+                },
+                data: {
+                    Balance: {
+                        increment: transferAmount
+                    }
                 }
+            });
+
+            if (receiverUpdate.count !== 1) {
+                throw createError(
+                    "Receiver account is not active",
+                    409
+                );
             }
+
+            // 12. Create transaction
+            const transaction = await tx.transactions.create({
+                data: {
+                    FromAccountID: normalizedFromAccountId,
+                    ToAccountID: normalizedToAccountId,
+                    TransactionType: "Transfer",
+                    Amount: transferAmount,
+                    Description: description || "Account Transfer",
+                    IdempotencyKey: storageKey
+                }
+            });
+
+            // 13. Sender ledger entry
+            await tx.transactionLedger.create({
+                data: {
+                    TransactionID: transaction.TransactionID,
+                    AccountID: normalizedFromAccountId,
+                    EntryType: "Debit",
+                    Amount: transferAmount
+                }
+            });
+
+            // 14. Receiver ledger entry
+            await tx.transactionLedger.create({
+                data: {
+                    TransactionID: transaction.TransactionID,
+                    AccountID: normalizedToAccountId,
+                    EntryType: "Credit",
+                    Amount: transferAmount
+                }
+            });
+
+            // 15. Audit entry inside the same transaction as the money movement
+            await writeAuditLog(tx, {
+                userId: requester.userId,
+                actionType: AUDIT_ACTIONS.TRANSFER,
+                tableName: "Transactions",
+                recordId: transaction.TransactionID,
+                details: `Transfer of ${transferAmount.toString()} from account ${normalizedFromAccountId.toString()} to account ${normalizedToAccountId.toString()}`
+            });
+
+            // 16. Return the stored transaction and both accounts
+            return await buildTransferResponse(tx, transaction);
         });
+    } catch (error) {
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildTransferResponse);
 
-        if (receiverUpdate.count !== 1) {
-            throw createError(
-                "Receiver account is not active",
-                409
-            );
-        }
+        if (replay) return replay;
 
-        // 11. Create transaction
-        const transaction = await tx.transactions.create({
-            data: {
-                FromAccountID: normalizedFromAccountId,
-                ToAccountID: normalizedToAccountId,
-                TransactionType: "Transfer",
-                Amount: transferAmount,
-                Description: description || "Account Transfer"
-            }
-        });
-
-        // 12. Sender ledger entry
-        await tx.transactionLedger.create({
-            data: {
-                TransactionID: transaction.TransactionID,
-                AccountID: normalizedFromAccountId,
-                EntryType: "Debit",
-                Amount: transferAmount
-            }
-        });
-
-        // 13. Receiver ledger entry
-        await tx.transactionLedger.create({
-            data: {
-                TransactionID: transaction.TransactionID,
-                AccountID: normalizedToAccountId,
-                EntryType: "Credit",
-                Amount: transferAmount
-            }
-        });
-
-        // 14. Audit entry inside the same transaction as the money movement
-        await writeAuditLog(tx, {
-            userId: requester.userId,
-            actionType: AUDIT_ACTIONS.TRANSFER,
-            tableName: "Transactions",
-            recordId: transaction.TransactionID,
-            details: `Transfer of ${transferAmount.toString()} from account ${normalizedFromAccountId.toString()} to account ${normalizedToAccountId.toString()}`
-        });
-
-        // 15. Re-read both accounts with an explicit field allowlist.
-        // The recipient's balance and UserID must never leave this response:
-        // the sender only needs to know which account was credited.
-        const updatedSender = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedFromAccountId
-            },
-            select: {
-                AccountID: true,
-                AccountNumber: true,
-                Balance: true,
-                CurrencyCode: true,
-                AccountStatus: true
-            }
-        });
-
-        const updatedReceiver = await tx.accounts.findUnique({
-            where: {
-                AccountID: normalizedToAccountId
-            },
-            select: {
-                AccountID: true,
-                AccountNumber: true,
-                AccountStatus: true
-            }
-        });
-
-        // 16. Build the response from an explicit allowlist
-        return {
-            sender: updatedSender,
-            receiver: updatedReceiver,
-            transaction: {
-                TransactionID: transaction.TransactionID,
-                ReferenceNumber: transaction.ReferenceNumber,
-                TransactionType: transaction.TransactionType,
-                TransactionStatus: transaction.TransactionStatus,
-                Amount: transaction.Amount,
-                Description: transaction.Description,
-                CreatedAt: transaction.CreatedAt
-            }
-        };
-    });
+        throw error;
+    }
 };
 
 // =====================================
