@@ -17,6 +17,7 @@ const roleKeyMigrationPath = path.join(
 const preflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-preflight.sql");
 const postflightPath = path.join(projectRoot, "prisma", "verification", "rolekey-postflight.sql");
 const rollbackPath = path.join(projectRoot, "prisma", "verification", "rolekey-rollback.sql");
+const baselineEquivalencePath = path.join(projectRoot, "prisma", "verification", "baseline-equivalence.sql");
 
 const schema = fs.readFileSync(schemaPath, "utf8");
 const baseline = fs.readFileSync(baselinePath, "utf8");
@@ -24,6 +25,7 @@ const migration = fs.readFileSync(roleKeyMigrationPath, "utf8");
 const preflight = fs.readFileSync(preflightPath, "utf8");
 const postflight = fs.readFileSync(postflightPath, "utf8");
 const rollback = fs.readFileSync(rollbackPath, "utf8");
+const baselineEquivalence = fs.readFileSync(baselineEquivalencePath, "utf8");
 
 const expectedCheckNames = [
     "CK_Accounts_Balance",
@@ -105,6 +107,40 @@ test("rollback restores the exact reviewed pre-migration assignments transaction
     assert.match(rollback, /INSERT INTO @AuditorBefore VALUES \(N'CreateAccount'\),\(N'ViewAccounts'\)/);
     assert.doesNotMatch(rollback, /DELETE\s+FROM\s+dbo\.(?!RolePermissions)|UPDATE\s+dbo\.(?!RolePermissions)/i);
     assert.doesNotMatch(rollback, /DELETE\s+FROM\s+dbo\.RolePermissions\s*;/i);
+});
+
+test("baseline equivalence gate statically covers the baseline catalog and stays read-only", () => {
+    const tableNames = ["Accounts", "AccountTypes", "AuditLogs", "Beneficiaries", "Employees", "LoginAttempts", "Notifications", "Permissions", "RolePermissions", "Roles", "TransactionLedger", "Transactions", "Users", "RefreshTokens"];
+    assert.match(baselineEquivalence, /DECLARE @ExpectedTables TABLE/);
+    assert.match(baselineEquivalence, /DECLARE @ExpectedColumns TABLE/);
+    assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
+    assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
+    assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
+    for (const table of tableNames) {
+        assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
+        assert.ok(baseline.includes(`CREATE TABLE [dbo].[${table}]`), `baseline missing table ${table}`);
+    }
+    const baselineTableBlocks = [...baseline.matchAll(/CREATE TABLE \[dbo\]\.\[([^\]]+)\] \(([\s\S]*?)\n\);/g)];
+    let baselineColumnCount = 0;
+    for (const [, table, definition] of baselineTableBlocks) {
+        for (const [, column] of definition.matchAll(/^\s+\[([^\]]+)\]\s+/gm)) {
+            baselineColumnCount++;
+            assert.ok(baselineEquivalence.includes(`(N'${table}',N'${column}'`), `equivalence manifest missing ${table}.${column}`);
+        }
+    }
+    assert.equal(baselineTableBlocks.length, 14);
+    assert.equal((baselineEquivalence.match(/\(N'[^']+',N'[^']+',N'(?:bigint|int|varchar|nvarchar|char|decimal|bit|datetime2|date|uniqueidentifier)'/g) || []).length, baselineColumnCount);
+    for (const checkName of expectedCheckNames) assert.ok(baselineEquivalence.includes(`N'${checkName}'`), `equivalence manifest missing ${checkName}`);
+    assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
+    assert.match(baselineEquivalence, /FULL JOIN ActualIndexes/);
+    assert.match(baselineEquivalence, /FULL JOIN ActualFks/);
+    assert.match(baselineEquivalence, /FULL JOIN Normalized/);
+    assert.match(baselineEquivalence, /SELECT N'FAIL'/);
+    assert.match(baselineEquivalence, /SELECT N'PASS'/);
+    assert.match(baselineEquivalence, /No table data was read/);
+    assert.doesNotMatch(baselineEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
+    assert.doesNotMatch(baselineEquivalence, /_prisma_migrations/i);
+    assert.doesNotMatch(baselineEquivalence, /\b(FROM|JOIN)\s+dbo\.(?!sys)/i);
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {

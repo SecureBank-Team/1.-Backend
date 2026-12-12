@@ -195,16 +195,21 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR 
 /* PK, unique constraints and indexes: names, uniqueness, type and ordered key columns. */
 ;WITH ActualIndexes AS (
  SELECT t.name TableName,i.name IndexName,i.is_unique IsUnique,i.type_desc TypeDescription,
-        STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyColumns
+        STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.key_ordinal>0 ORDER BY ic2.key_ordinal FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') KeyColumns,
+        STUFF((SELECT N','+c2.name FROM sys.index_columns ic2 JOIN sys.columns c2 ON c2.object_id=ic2.object_id AND c2.column_id=ic2.column_id WHERE ic2.object_id=i.object_id AND ic2.index_id=i.index_id AND ic2.is_included_column=1 ORDER BY ic2.index_column_id FOR XML PATH(''),TYPE).value('.','nvarchar(max)'),1,1,N'') IncludeColumns,
+        i.is_primary_key IsPrimaryKey,i.is_unique_constraint IsUniqueConstraint,i.is_disabled IsDisabled,i.has_filter HasFilter,i.filter_definition FilterDefinition
  FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
  WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0 AND i.is_hypothetical=0
 )
 INSERT INTO @Mismatches
 SELECT N'INDEX',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.IndexName,a.IndexName)),
- CASE WHEN e.IndexName IS NULL THEN N'<absent>' ELSE CONCAT(e.IsUnique,N'|',e.TypeDescription,N'|',e.KeyColumns) END,
- CASE WHEN a.IndexName IS NULL THEN N'<absent>' ELSE CONCAT(a.IsUnique,N'|',a.TypeDescription,N'|',a.KeyColumns) END
+ CASE WHEN e.IndexName IS NULL THEN N'<absent>' ELSE CONCAT(e.IsUnique,N'|',e.TypeDescription,N'|',e.KeyColumns,N'|includes=<none>|PK=',CASE WHEN e.IndexName LIKE N'PK[_]%' OR e.IndexName=N'RefreshTokens_pkey' THEN 1 ELSE 0 END,N'|UQconstraint=',CASE WHEN e.IndexName IN (N'UQ__Accounts__BE2ACD6F1F51AFF0',N'UQ__AccountT__D4E7DFA8A4663803',N'UQ__Employee__1788CCADC9FA499B',N'UQ__Permissi__0FFDA357C9327C22',N'UQ_RolePermissions',N'UQ__Roles__8A2B616099ACB423',N'UQ__Users__A9D10534DB5DB19E') THEN 1 WHEN e.IndexName LIKE N'PK[_]%' OR e.IndexName=N'RefreshTokens_pkey' THEN 0 ELSE 0 END,N'|filter=<none>|enabled') END,
+ CASE WHEN a.IndexName IS NULL THEN N'<absent>' ELSE CONCAT(a.IsUnique,N'|',a.TypeDescription,N'|',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQconstraint=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled) END
 FROM @ExpectedIndexes e FULL JOIN ActualIndexes a ON a.TableName=e.TableName AND a.IndexName=e.IndexName
-WHERE e.IndexName IS NULL OR a.IndexName IS NULL OR e.IsUnique<>a.IsUnique OR e.TypeDescription<>a.TypeDescription OR e.KeyColumns<>a.KeyColumns;
+WHERE e.IndexName IS NULL OR a.IndexName IS NULL OR e.IsUnique<>a.IsUnique OR e.TypeDescription<>a.TypeDescription OR e.KeyColumns<>a.KeyColumns
+ OR a.IncludeColumns IS NOT NULL OR a.IsDisabled=1 OR a.HasFilter=1
+ OR a.IsPrimaryKey<>CASE WHEN e.IndexName LIKE N'PK[_]%' OR e.IndexName=N'RefreshTokens_pkey' THEN 1 ELSE 0 END
+ OR a.IsUniqueConstraint<>CASE WHEN e.IndexName IN (N'UQ__Accounts__BE2ACD6F1F51AFF0',N'UQ__AccountT__D4E7DFA8A4663803',N'UQ__Employee__1788CCADC9FA499B',N'UQ__Permissi__0FFDA357C9327C22',N'UQ_RolePermissions',N'UQ__Roles__8A2B616099ACB423',N'UQ__Users__A9D10534DB5DB19E') THEN 1 ELSE 0 END;
 
 /* Foreign keys: exact names, endpoints, actions, enabled and trusted state. */
 ;WITH ActualFks AS (
