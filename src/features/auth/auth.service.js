@@ -572,6 +572,7 @@ const logout = async (refreshToken) => {
         throw createError("Invalid refresh token", 401);
     }
 
+    
     const tokenHash = hashToken(refreshToken);
 
     const result = await authRepository.revokeRefreshToken(
