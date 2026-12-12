@@ -25,6 +25,12 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 
 app.disable("x-powered-by");
 
+// The app runs behind exactly one proxy hop (the Vercel edge). Trusting that
+// single hop makes req.ip the client address instead of the proxy address, which
+// is what the audit log and the login rate limiter key on. X-Forwarded-For is
+// only honoured for that one hop, so a client cannot spoof its own address.
+app.set("trust proxy", 1);
+
 // Security headers for a JSON API. Kept as explicit headers rather than the
 // helmet dependency so the dependency graph and lockfile stay unchanged; this is
 // the same header set helmet applies, minus a document CSP, because this service
