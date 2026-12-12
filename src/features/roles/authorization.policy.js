@@ -32,15 +32,16 @@ const CUSTOMER_OPERATIONS = Object.freeze({
     "beneficiaries:delete": { action: "delete", permission: "ManageBeneficiaries" }
 });
 
-const normalizeRoleKey = (roleKey) => {
-    if (typeof roleKey !== "string") return null;
-    const normalized = roleKey.trim().toUpperCase();
-    return normalized || null;
-};
+const CANONICAL_ROLE_KEY_SET = new Set(Object.values(ROLE_KEYS));
 
 const getRoleKey = (principal) => {
     if (!principal || typeof principal !== "object") return null;
-    return normalizeRoleKey(principal.roleKey ?? principal.RoleKey);
+    const roleKey = principal.roleKey !== undefined
+        ? principal.roleKey
+        : principal.RoleKey;
+    return typeof roleKey === "string" && CANONICAL_ROLE_KEY_SET.has(roleKey)
+        ? roleKey
+        : null;
 };
 
 const normalizeUserId = (userId) => {
@@ -161,7 +162,6 @@ const canAccess = (principal, {
 };
 
 module.exports = {
-    normalizeRoleKey,
     getRoleKey,
     isAdmin,
     isAuditor,

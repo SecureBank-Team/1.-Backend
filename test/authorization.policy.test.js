@@ -9,7 +9,6 @@ const {
     CUSTOMER_DEFAULT_PERMISSIONS
 } = require("../src/features/roles/role-keys");
 const {
-    normalizeRoleKey,
     getRoleKey,
     isAdmin,
     isAuditor,
@@ -25,11 +24,22 @@ const {
 
 test("only canonical nonnumeric application roles are supported", () => {
     assert.deepEqual(ROLE_KEYS, { ADMIN: "ADMIN", CUSTOMER: "CUSTOMER", AUDITOR: "AUDITOR" });
-    assert.equal(normalizeRoleKey(" admin "), ROLE_KEYS.ADMIN);
-    assert.equal(normalizeRoleKey(1), null);
     assert.equal(getRoleKey({ RoleID: 1, role: "Admin" }), null);
     assert.equal(getRoleKey({ RoleKey: "CUSTOMER" }), ROLE_KEYS.CUSTOMER);
     assert.equal(hasPermission({ roleKey: "EMPLOYEE", permissions: ["ViewAccounts"] }, "ViewAccounts"), false);
+});
+
+test("authorization requires an exact canonical RoleKey in policy and Admin guard", () => {
+    const { assertAdmin } = require("../src/features/roles/authorization.guard");
+    for (const roleKey of [" admin ", "Admin", "customer", "AUDITOR ", null, undefined, "EMPLOYEE", "1"]) {
+        const principal = { UserID: 1, roleKey, RoleKey: roleKey, permissions: ["ManageUsers", ...CUSTOMER_DEFAULT_PERMISSIONS] };
+        assert.equal(getRoleKey(principal), null, String(roleKey));
+        assert.equal(isAdmin(principal), false, String(roleKey));
+        assert.equal(canAccess(principal, { operation: "users:list", action: "list", permission: "ManageUsers" }), false, String(roleKey));
+        assert.throws(() => assertAdmin(principal), { statusCode: 403 }, String(roleKey));
+    }
+    assert.throws(() => assertAdmin({ roleKey: null, RoleKey: ROLE_KEYS.ADMIN }), { statusCode: 403 });
+    assert.equal(assertAdmin({ roleKey: ROLE_KEYS.ADMIN }), true);
 });
 
 test("Admin receives full access and alone passes Admin-only checks", () => {
