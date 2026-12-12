@@ -318,19 +318,25 @@ SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),
                   (CONVERT(varbinary(256),x.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
                    ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
                     x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
-                    x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))>1 THEN N'<duplicate actual candidates>'
+                     x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT AND
+                     x.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(x.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+                     x.IsDisabled=0 AND x.HasFilter=0 AND x.FilterDefinition IS NULL AND x.[FillFactor]=0 AND x.IsPadded=0 AND x.IgnoreDupKey=0 AND x.IsHypothetical=0))>1 THEN N'<duplicate actual candidates>'
             WHEN (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
                   (CONVERT(varbinary(256),y.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
                    ((y.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR y.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
                     y.IsPrimaryKey=a.IsPrimaryKey AND y.IsUniqueConstraint=a.IsUniqueConstraint AND y.IsUnique=a.IsUnique AND
-                    y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT)))>1 THEN N'<ambiguous expected candidates>'
+                     y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT AND
+                     a.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+                     a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0))>1 THEN N'<ambiguous expected candidates>'
             ELSE N'<structural property difference>' END,
        CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
 FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
       (CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
        ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
         (a.IsPrimaryKey=e.IsPrimaryKey AND a.IsUniqueConstraint=e.IsUniqueConstraint AND a.IsUnique=e.IsUnique AND
-         a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))
+         a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT AND
+         a.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+         a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0)))
 WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
       a.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT OR
       a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
@@ -339,12 +345,16 @@ WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.
        (CONVERT(varbinary(256),x.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
         ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
          x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
-         x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)))<>1 OR
+          x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT AND
+          x.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(x.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+          x.IsDisabled=0 AND x.HasFilter=0 AND x.FilterDefinition IS NULL AND x.[FillFactor]=0 AND x.IsPadded=0 AND x.IgnoreDupKey=0 AND x.IsHypothetical=0)))<>1 OR
       (a.IndexName IS NOT NULL AND (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
        (CONVERT(varbinary(256),y.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
         ((y.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR y.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
          y.IsPrimaryKey=a.IsPrimaryKey AND y.IsUniqueConstraint=a.IsUniqueConstraint AND y.IsUnique=a.IsUnique AND
-         y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT)))<>1)
+          y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT AND
+          a.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+          a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0)))<>1)
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)
@@ -352,7 +362,9 @@ FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.T
       (CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
        ((e.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR e.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
         a.IsPrimaryKey=e.IsPrimaryKey AND a.IsUniqueConstraint=e.IsUniqueConstraint AND a.IsUnique=e.IsUnique AND
-        a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT)));
+        a.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND a.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT AND
+        a.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
+        a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0)));
 
 /* Foreign keys: exact names, dbo endpoints, ordered mappings, actions, and enforcement state. */
 ;WITH ActualFks AS (
@@ -463,7 +475,7 @@ BEGIN
                WHEN m.Expected LIKE N'<structural%' THEN N'<structural difference>'
                WHEN m.Expected LIKE N'<no unexpected%' THEN N'<unexpected actual object>'
                ELSE N'<property or enforcement-state difference>' END
-   FROM @Mismatches m WHERE m.Category<>N'INDEX' OR m.Expected LIKE N'<missing%' OR m.Expected LIKE N'<duplicate%' OR m.Expected LIKE N'<ambiguous%' OR m.Expected LIKE N'<structural%';
+   FROM @Mismatches m;
  END;
 END
 ELSE
