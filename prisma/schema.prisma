@@ -155,6 +155,7 @@ model Users {
   Notifications Notifications[]
   RefreshTokens RefreshTokens[]
   PasswordResetTokens PasswordResetTokens[]
+  DailyOutflowCounters DailyOutflowCounters[]
   Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
 }
 
@@ -183,4 +184,18 @@ model PasswordResetTokens {
   Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([UserID])
+}
+
+// One row per customer per UTC day. The daily outflow limit is reserved with a
+// single conditional UPDATE against this row, so concurrent requests cannot both
+// read the same total and both pass.
+model DailyOutflowCounters {
+  UserID      Int
+  OutflowDate DateTime @db.Date
+  TotalAmount Decimal  @default(0, map: "DF_DailyOutflowCounters_TotalAmount") @db.Decimal(19, 4)
+  UpdatedAt   DateTime @default(dbgenerated("sysdatetime()"), map: "DF_DailyOutflowCounters_UpdatedAt")
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_DailyOutflowCounters_Users")
+
+  @@id([UserID, OutflowDate], map: "PK_DailyOutflowCounters")
 }
