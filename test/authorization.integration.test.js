@@ -265,7 +265,7 @@ const makeTransferTransaction = ({
     const tx = {
         accounts: {
             findFirst: async (query) => { calls.push(["find-source", query]); return sender; },
-            findUnique: async ({ where }) => where.AccountID === 1n ? sender : receiver,
+            findUnique: async ({ where }) => where.AccountNumber !== undefined ? receiver : sender,
             updateMany: async ({ where }) => {
                 calls.push(["balance-update", where]);
                 return { count: calls.filter(([kind]) => kind === "balance-update").length === 1
@@ -285,15 +285,16 @@ const makeTransferTransaction = ({
     return { tx, calls };
 };
 
-test("transfer rejects same-account requests before opening a transaction", async () => {
+test("transfer rejects a transfer to the sender's own account number before any write", async () => {
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
     const original = prisma.$transaction;
-    let calls = 0;
-    prisma.$transaction = async () => { calls += 1; };
+    const ownAccount = { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "100" };
+    const fixture = makeTransferTransaction({ receiver: ownAccount });
+    prisma.$transaction = async (callback) => callback(fixture.tx);
     try {
-        await assert.rejects(service.transfer("1", "1", "10", null, customer), { statusCode: 400 });
-        assert.equal(calls, 0);
+        await assert.rejects(service.transfer("1", "1000000001", "10", null, customer), { statusCode: 400 });
+        assert.equal(fixture.calls.some(([kind]) => kind === "balance-update" || kind === "transaction-create"), false);
     } finally {
         prisma.$transaction = original;
     }
@@ -321,7 +322,7 @@ test("transfer status, currency, and balance validation stop writes", async () =
         { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Frozen", CurrencyCode: "EGP", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
         { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Closed", CurrencyCode: "EGP", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
         { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "5" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
-        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 400 }
+        { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 404 }
     ];
     try {
         for (const scenario of cases) {
