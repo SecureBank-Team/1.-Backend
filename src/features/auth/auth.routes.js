@@ -1,4 +1,3 @@
-
 const express = require("express");
 const router = express.Router();
 
@@ -9,20 +8,15 @@ const {
     logout
 } = require("./auth.controller");
 
-const {
-    authenticateToken
-} = require("./auth.middleware");
+const { authenticateToken } = require("./auth.middleware");
+const { loginLimiter } = require("./auth.limiter");
 
-// Register
 router.post("/register", register);
 
-// Login
-router.post("/login", login);
+// Rate limit protection
+router.post("/login", loginLimiter, login);
 
-// Refresh Access Token
 router.post("/refresh-token", refreshToken);
-
-// Logout
 router.post("/logout", logout);
 
 module.exports = router;
