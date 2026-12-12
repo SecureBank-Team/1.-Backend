@@ -134,6 +134,8 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /a\.HasFilter<>0/);
     assert.match(baselineEquivalence, /a\.IsDisabled<>0/);
     assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
+    assert.match(baselineEquivalence, /i\.fill_factor AS \[FillFactor\]/);
+    assert.match(baselineEquivalence, /a\.\[FillFactor\]<>0/);
     assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
