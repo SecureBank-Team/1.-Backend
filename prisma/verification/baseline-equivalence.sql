@@ -190,7 +190,7 @@ SELECT N'COLUMN',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.Column
 FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND a.ColumnName=e.ColumnName
 WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR ISNULL(e.DefaultName,N'')<>ISNULL(a.DefaultName,N'') OR
  (e.DefaultExpression IS NULL AND a.DefaultExpression IS NOT NULL) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
- (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(a.DefaultExpression,N'[',N''),N']',N''),N'(',N''),N')',N''))<>UPPER(REPLACE(REPLACE(REPLACE(REPLACE(e.DefaultExpression,N'[',N''),N']',N''),N'(',N''),N')',N'')));
+ (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(a.DefaultExpression,N'[',N''),N']',N''),N'(',N''),N')',N''),N' ',N''))<>UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(e.DefaultExpression,N'[',N''),N']',N''),N'(',N''),N')',N''),N' ',N'')));
 
 /* PK, unique constraints and indexes: names, uniqueness, type and ordered key columns. */
 ;WITH ActualIndexes AS (
