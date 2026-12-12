@@ -121,7 +121,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
     assert.match(baselineEquivalence, /IdentityNotForReplication/);
-    assert.match(baselineEquivalence, /IsAnsiPadded<>1/);
+    assert.match(baselineEquivalence, /IsAnsiPadded<>CASE WHEN a\.SystemTypeName IN \(N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant'\) THEN 1 ELSE 0 END/);
     assert.match(baselineEquivalence, /IsUserDefined=1/);
     assert.match(baselineEquivalence, /IsMasked=1/);
     assert.match(baselineEquivalence, /EncryptionType IS NOT NULL/);
@@ -136,6 +136,8 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
     assert.match(baselineEquivalence, /i\.fill_factor AS \[FillFactor\]/);
     assert.match(baselineEquivalence, /a\.\[FillFactor\]<>0/);
+    assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1)"),
+        "reference number key is a unique constraint in the baseline DDL");
     assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
@@ -238,6 +240,9 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineStandaloneIndexes = [...baseline.matchAll(/CREATE (?:CLUSTERED|NONCLUSTERED) INDEX \[([^\]]+)\]/g)].length;
     assert.equal((baselineEquivalence.match(/,0,N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',0,0\)/g) || []).length, baselineStandaloneIndexes,
         "index manifest must include every standalone baseline index exactly once");
+    const baselineIndexCount = [...baseline.matchAll(/CONSTRAINT \[[^\]]+\] (?:PRIMARY KEY|UNIQUE) (?:CLUSTERED|NONCLUSTERED) \(/g)].length + baselineStandaloneIndexes;
+    assert.equal([...baselineEquivalence.matchAll(/^\(N'[^']+',N'[^']+',(?:0|1),N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',(?:0|1),(?:0|1)\),?;?$/gm)].length,
+        baselineIndexCount, "index manifest must contain exactly one row for each baseline index");
 
     for (const [, table, definition] of baselineTableBlocks) {
         for (const [, column, , , declarationTail] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
@@ -245,8 +250,10 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
             if (!constraint) continue;
             const [, name, baselineExpression] = constraint;
             const expectedCatalogExpression = `(${baselineExpression.trim()})`.replace(/'/g, "''");
-            assert.ok(baselineEquivalence.includes(`N'${name}'`), `default manifest should include baseline constraint ${name}`);
-            assert.ok(baselineEquivalence.includes(`N'${expectedCatalogExpression}'`), `default expression expectation should be mechanically derived from ${table}.${column}`);
+            const manifestRow = baselineEquivalence.match(new RegExp(`^\\(N'${table}',N'${column}',([^\\n]+)$`, "m"));
+            assert.ok(manifestRow, `default manifest row should exist for ${table}.${column}`);
+            assert.ok(manifestRow[1].includes(`N'${name}',N'${expectedCatalogExpression}'`),
+                `default name and expression should match the baseline declaration for ${table}.${column}`);
         }
     }
 });
