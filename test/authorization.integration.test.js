@@ -145,7 +145,10 @@ test("transfer failure inside the transaction rolls back earlier balance changes
                     return { count: 0 };
                 }
             },
-            transactions: { create: async () => ({ TransactionID: 3n }) },
+            transactions: {
+                create: async () => ({ TransactionID: 3n }),
+                aggregate: async () => ({ _sum: { Amount: null } })
+            },
             transactionLedger: { create: async () => ({}) }
         };
         try {
@@ -269,7 +272,10 @@ const makeTransferTransaction = ({
                     ? senderUpdateCount : receiverUpdateCount };
             }
         },
-        transactions: { create: async () => { calls.push(["transaction-create"]); return { TransactionID: 9n }; } },
+        transactions: {
+            create: async () => { calls.push(["transaction-create"]); return { TransactionID: 9n }; },
+            aggregate: async () => ({ _sum: { Amount: null } })
+        },
         transactionLedger: { create: async ({ data }) => {
             calls.push(["ledger-create", data]);
             if (failLedger) throw new Error("mock ledger failure");
