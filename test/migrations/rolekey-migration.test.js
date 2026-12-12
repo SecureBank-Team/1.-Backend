@@ -140,15 +140,17 @@ function quoteIdentifier(value) {
 }
 
 let dbSequence = 0;
-async function withDisposableDatabase(callback) {
+async function withDisposableDatabase(callback, { seed = true } = {}) {
     if (!integrationEnabled || !isLocalServer) return;
     const database = `SecureBankRoleKeyTest_${process.pid}_${Date.now()}_${dbSequence++}`;
     const quoted = quoteIdentifier(database);
     sqlcmd(["-S", server, "-d", "master", "-E", "-b", "-Q", `CREATE DATABASE ${quoted} COLLATE SQL_Latin1_General_CP1_CI_AS;`]);
     try {
         runFile(database, baselinePath);
-        runSql(database, `CREATE TABLE dbo._prisma_migrations (migration_name nvarchar(255) NOT NULL, finished_at datetime2 NULL, rolled_back_at datetime2 NULL); INSERT INTO dbo._prisma_migrations (migration_name, finished_at) VALUES (N'0_baseline', SYSUTCDATETIME());`);
-        seedFixture(database);
+        if (seed) {
+            runSql(database, `CREATE TABLE dbo._prisma_migrations (migration_name nvarchar(255) NOT NULL, finished_at datetime2 NULL, rolled_back_at datetime2 NULL); INSERT INTO dbo._prisma_migrations (migration_name, finished_at) VALUES (N'0_baseline', SYSUTCDATETIME());`);
+            seedFixture(database);
+        }
         await callback(database);
     } finally {
         sqlcmd(["-S", server, "-d", "master", "-E", "-b", "-Q", `IF DB_ID(N'${database}') IS NOT NULL BEGIN ALTER DATABASE ${quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${quoted}; END;`]);
@@ -235,8 +237,8 @@ IF (SELECT COUNT_BIG(*) FROM sys.check_constraints WHERE is_disabled=0 AND is_no
     THROW 51901, 'Baseline CHECK constraint count mismatch.', 1;
 IF (SELECT COUNT_BIG(*) FROM sys.foreign_keys WHERE is_disabled=0 AND is_not_trusted=0) <> 15
     THROW 51902, 'Baseline trusted foreign key count mismatch.', 1;
-IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE name IN
- (N'PK__Roles__8AFACE3AF4628159', N'UQ__Roles__8A2B616099ACB423')) = 0
+IF (SELECT COUNT(*) FROM sys.key_constraints WHERE name IN
+ (N'PK__Roles__8AFACE3AF4628159', N'UQ__Roles__8A2B616099ACB423')) <> 2
     THROW 51903, 'Baseline role key constraints are absent.', 1;
 IF EXISTS (SELECT name FROM (VALUES
  (N'CK_Accounts_Balance'), (N'CK_Accounts_Status'), (N'CK_Ledger_Amount'),
@@ -245,7 +247,7 @@ IF EXISTS (SELECT name FROM (VALUES
  WHERE NOT EXISTS (SELECT 1 FROM sys.check_constraints cc WHERE cc.name=expected.name AND cc.is_disabled=0 AND cc.is_not_trusted=0))
     THROW 51904, 'One or more named baseline checks are absent.', 1;
 `);
-    });
+    }, { seed: false });
 });
 
 test("SQL Server migration succeeds and preserves approved and unmanaged role state", { skip: integrationSkip }, async () => {
