@@ -50,6 +50,32 @@ const validateAccountId = (accountId) => {
 };
 
 // =====================================
+// Helper: Validate Receiver Account Number
+// =====================================
+const ACCOUNT_NUMBER_PATTERN = /^\d{1,20}$/;
+
+const normalizeAccountNumber = (accountNumber) => {
+    if (typeof accountNumber !== "string") {
+        throw createError("Invalid receiver account number", 400);
+    }
+
+    const normalized = accountNumber.trim();
+
+    if (!ACCOUNT_NUMBER_PATTERN.test(normalized)) {
+        throw createError("Invalid receiver account number", 400);
+    }
+
+    return normalized;
+};
+
+// Every recipient-side failure answers identically, so the endpoint cannot be
+// used to learn which account numbers exist or what state they are in.
+const recipientRejected = () => createError(
+    "Recipient account cannot receive this transfer",
+    404
+);
+
+// =====================================
 // Helper: Validate Amount
 // =====================================
 const validateAmount = (amount, operation) => {
@@ -453,7 +479,7 @@ const withdraw = async (
 // =====================================
 const transfer = async (
     fromAccountId,
-    toAccountId,
+    toAccountNumber,
     amount,
     description,
     principal,
@@ -463,16 +489,9 @@ const transfer = async (
     const requester = validateRequester(principal);
     assertAccess(principal, { operation: "transactions:transfer", action: "transfer", permission: "MakeTransfer" });
 
-    // 1. Validate account IDs
+    // 1. Validate the sender account ID and the receiver account number
     const normalizedFromAccountId = validateAccountId(fromAccountId);
-    const normalizedToAccountId = validateAccountId(toAccountId);
-
-    if (normalizedFromAccountId === normalizedToAccountId) {
-        throw createError(
-            "Cannot transfer to the same account",
-            400
-        );
-    }
+    const normalizedToAccountNumber = normalizeAccountNumber(toAccountNumber);
 
     // 2. Validate amount
     const transferAmount = validateAmount(amount, "transfer");
@@ -502,31 +521,37 @@ const transfer = async (
                 "MakeTransfer", "transactions:transfer", "transfer"
             );
 
-            // 6. Find receiver
+            // 6. Find the receiver by account number. Customers never handle
+            // internal account IDs, and a miss answers generically.
             const receiver = await tx.accounts.findUnique({
                 where: {
-                    AccountID: normalizedToAccountId
+                    AccountNumber: normalizedToAccountNumber
                 }
             });
 
             if (!receiver) {
-                throw createError("Receiver account not found", 404);
+                throw recipientRejected();
+            }
+
+            if (receiver.AccountID === sender.AccountID) {
+                throw createError(
+                    "Cannot transfer to the same account",
+                    400
+                );
             }
 
             // 7. Check account status
-            if (
-                sender.AccountStatus !== "Active" ||
-                receiver.AccountStatus !== "Active"
-            ) {
-                throw createError(
-                    "Both accounts must be active",
-                    409
-                );
+            if (sender.AccountStatus !== "Active") {
+                throw createError("Sender account is not active", 409);
+            }
+
+            if (receiver.AccountStatus !== "Active") {
+                throw recipientRejected();
             }
 
             // 8. Check currency
             if (sender.CurrencyCode !== receiver.CurrencyCode) {
-                throw createError("Currency mismatch", 400);
+                throw recipientRejected();
             }
 
             // 9. Check balance
@@ -549,7 +574,7 @@ const transfer = async (
                     direction: "debit"
                 },
                 {
-                    accountId: normalizedToAccountId,
+                    accountId: receiver.AccountID,
                     direction: "credit"
                 }
             ].sort((left, right) => (
@@ -591,7 +616,7 @@ const transfer = async (
             const transaction = await tx.transactions.create({
                 data: {
                     FromAccountID: normalizedFromAccountId,
-                    ToAccountID: normalizedToAccountId,
+                    ToAccountID: receiver.AccountID,
                     TransactionType: "Transfer",
                     Amount: transferAmount,
                     Description: description || "Account Transfer",
@@ -613,7 +638,7 @@ const transfer = async (
             await tx.transactionLedger.create({
                 data: {
                     TransactionID: transaction.TransactionID,
-                    AccountID: normalizedToAccountId,
+                    AccountID: receiver.AccountID,
                     EntryType: "Credit",
                     Amount: transferAmount
                 }
@@ -625,7 +650,7 @@ const transfer = async (
                 actionType: AUDIT_ACTIONS.TRANSFER,
                 tableName: "Transactions",
                 recordId: transaction.TransactionID,
-                details: `Transfer of ${transferAmount.toString()} from account ${normalizedFromAccountId.toString()} to account ${normalizedToAccountId.toString()}`
+                details: `Transfer of ${transferAmount.toString()} from account ${normalizedFromAccountId.toString()} to account ${receiver.AccountID.toString()}`
             });
 
             // 16. Return the stored transaction and both accounts
