@@ -375,6 +375,95 @@ test("ledger-write failures propagate and stop later transfer writes", async () 
     }
 });
 
+test("daily outflow is reserved with one conditional update and no transaction sum", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
+    const fixture = makeTransferTransaction();
+    const reservations = [];
+    let aggregates = 0;
+    fixture.tx.transactions.aggregate = async () => {
+        aggregates += 1;
+        return { _sum: { Amount: null } };
+    };
+    fixture.tx.dailyOutflowCounters = {
+        updateMany: async ({ where, data }) => {
+            reservations.push({ where, data });
+            return { count: 1 };
+        }
+    };
+    prisma.$transaction = async (callback) => callback(fixture.tx);
+    try {
+        await service.transfer("1", "1000000001", "25.5", null, customer);
+        assert.equal(aggregates, 0);
+        assert.equal(counter.calls.creates, 1);
+        assert.equal(reservations.length, 1);
+        assert.equal(reservations[0].where.UserID, 42);
+        assert.equal(reservations[0].where.OutflowDate.toISOString(), `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+        assert.equal(reservations[0].where.TotalAmount.lte.toString(), "99974.5");
+        assert.equal(reservations[0].data.TotalAmount.increment.toString(), "25.5");
+    } finally {
+        prisma.$transaction = original;
+        counter.restore();
+    }
+});
+
+test("a transfer refused by the daily counter moves no money", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
+    const fixture = makeTransferTransaction();
+    let reservations = 0;
+    fixture.tx.dailyOutflowCounters = {
+        updateMany: async () => {
+            reservations += 1;
+            return { count: 0 };
+        }
+    };
+    prisma.$transaction = async (callback) => callback(fixture.tx);
+    try {
+        await assert.rejects(
+            service.transfer("1", "1000000001", "10", null, customer),
+            { statusCode: 409, message: /Daily outflow limit/ }
+        );
+        assert.equal(reservations, 1);
+        assert.equal(
+            fixture.calls.some(([kind]) => kind === "balance-update" || kind === "transaction-create" || kind === "ledger-create"),
+            false
+        );
+    } finally {
+        prisma.$transaction = original;
+        counter.restore();
+    }
+});
+
+test("a deposit does not consume the daily outflow allowance", async () => {
+    const prisma = require("../config/prisma");
+    const service = require("../src/features/transactions/transactions.service");
+    const original = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
+    const fixture = makeTransferTransaction();
+    let reservations = 0;
+    fixture.tx.dailyOutflowCounters = {
+        updateMany: async () => {
+            reservations += 1;
+            return { count: 1 };
+        }
+    };
+    prisma.$transaction = async (callback) => callback(fixture.tx);
+    try {
+        const result = await service.deposit("11", "5", null, customer);
+        assert.equal(result.transaction.TransactionID, 9n);
+        assert.equal(reservations, 0);
+        assert.equal(counter.calls.creates, 0);
+    } finally {
+        prisma.$transaction = original;
+        counter.restore();
+    }
+});
+
 test("Auditor can read audit logs but notification APIs require Admin at service layer", async () => {
     const auditRepository = require("../src/features/audit-logs/audit-logs.repository");
     const auditService = require("../src/features/audit-logs/audit-logs.service");
