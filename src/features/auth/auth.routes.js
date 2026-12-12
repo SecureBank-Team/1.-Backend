@@ -5,11 +5,14 @@ const {
     register,
     login,
     refreshToken,
-    logout
+    logout,
+    changePassword,
+    requestPasswordReset,
+    resetPassword
 } = require("./auth.controller");
 
 const { authenticateToken } = require("./auth.middleware");
-const { loginLimiter } = require("./auth.limiter");
+const { loginLimiter, passwordResetLimiter } = require("./auth.limiter");
 
 router.post("/register", register);
 
@@ -18,5 +21,11 @@ router.post("/login", loginLimiter, login);
 
 router.post("/refresh-token", refreshToken);
 router.post("/logout", logout);
+
+// Password lifecycle. Changing a password needs the current one, so it is
+// authenticated; the reset flow is not, so it is rate limited.
+router.post("/change-password", authenticateToken, changePassword);
+router.post("/forgot-password", passwordResetLimiter, requestPasswordReset);
+router.post("/reset-password", passwordResetLimiter, resetPassword);
 
 module.exports = router;
