@@ -4,9 +4,23 @@ const rolesRepository = require("../roles/roles.repository");
 const bcrypt = require("bcrypt");
 const { assertAccess } = require("../roles/authorization.guard");
 const { ROLE_KEYS } = require("../roles/role-keys");
+const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 
 const checkOperation = (principal, operation, action) =>
     assertAccess(principal, { operation, action, permission: "ManageUsers" });
+
+// Audit details describe which fields moved, never the values themselves.
+const describeUserChanges = (existingUser, updateData) => {
+    const fields = Object.keys(updateData).sort();
+    const roleChange = updateData.RoleID !== undefined
+        ? ` RoleID ${existingUser.RoleID} -> ${updateData.RoleID}.`
+        : "";
+    const statusChange = updateData.IsActive !== undefined
+        ? ` IsActive ${existingUser.IsActive} -> ${updateData.IsActive}.`
+        : "";
+
+    return `Changed ${fields.join(", ")}.${roleChange}${statusChange}`;
+};
 
 // =====================================
 // Helper: Create Error
@@ -70,7 +84,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     const passwordHash = await bcrypt.hash(Password, 12);
 
     try {
-        return await usersRepository.createUser({
+        const createdUser = await usersRepository.createUser({
             FullName: FullName.trim(),
             Email: cleanEmail,
             PasswordHash: passwordHash,
@@ -78,6 +92,16 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
             RoleID: customerRole.RoleID,
             IsActive: true
         });
+
+        await writeAuditLogSafely({
+            userId: principal.UserID,
+            actionType: AUDIT_ACTIONS.USER_CREATED,
+            tableName: "Users",
+            recordId: createdUser.UserID,
+            details: `Created user with role ${customerRole.RoleKey || ROLE_KEYS.CUSTOMER}`
+        });
+
+        return createdUser;
 
     } catch (error) {
         if (error.code === "P2002") {
@@ -289,7 +313,17 @@ const updateUser = async (id, data, requester) => {
     }
 
     try {
-        return await usersRepository.updateUser(id, updateData);
+        const updatedUser = await usersRepository.updateUser(id, updateData);
+
+        await writeAuditLogSafely({
+            userId: requester.UserID,
+            actionType: AUDIT_ACTIONS.USER_UPDATED,
+            tableName: "Users",
+            recordId: updatedUser.UserID,
+            details: describeUserChanges(existingUser, updateData)
+        });
+
+        return updatedUser;
 
     } catch (error) {
 
@@ -339,7 +373,17 @@ const deleteUser = async (id, requester) => {
     }
 
     try {
-        return await usersRepository.deleteUser(id);
+        const deletedUser = await usersRepository.deleteUser(id);
+
+        await writeAuditLogSafely({
+            userId: requester.UserID,
+            actionType: AUDIT_ACTIONS.USER_DELETED,
+            tableName: "Users",
+            recordId: id,
+            details: `Deleted user with role ${existingUser.Roles?.RoleKey || "UNKNOWN"}`
+        });
+
+        return deletedUser;
 
     } catch (error) {
 
