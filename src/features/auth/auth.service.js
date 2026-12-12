@@ -5,6 +5,8 @@ const defaultJwt = require("jsonwebtoken");
 const defaultCrypto = require("crypto");
 const defaultAuthRepository = require("./auth.repository");
 const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
+const { writeAuditLog } = require("../audit-logs/audit-log.writer");
+const { deliverPasswordResetToken } = require("./password-reset.delivery");
 const SUPPORTED_ROLE_KEYS = new Set(["ADMIN", "CUSTOMER", "AUDITOR"]);
 
 const createAuthService = (dependencies = {}) => {
@@ -624,13 +626,222 @@ const logout = async (refreshToken) => {
 };
 
 // =====================================
+// Password Change
+// =====================================
+const changePassword = async (principal, { CurrentPassword, NewPassword } = {}) => {
+    validateTokenSecrets();
+
+    const userId = Number(principal?.UserID);
+
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+        throw createError("Invalid authenticated user", 401);
+    }
+
+    if (typeof CurrentPassword !== "string" || !CurrentPassword) {
+        throw createError("Current password is required", 400);
+    }
+
+    validatePassword(NewPassword);
+
+    const user = await authRepository.findUserById(userId);
+
+    if (!user || !user.IsActive) {
+        throw createError("User account is unavailable", 401);
+    }
+
+    const isCurrentPasswordValid = await bcrypt.compare(
+        CurrentPassword,
+        user.PasswordHash
+    );
+
+    if (!isCurrentPasswordValid) {
+        await writeAuditLogSafely({
+            userId,
+            actionType: AUDIT_ACTIONS.PASSWORD_CHANGE_FAILED,
+            tableName: "Users",
+            recordId: userId,
+            details: "Password change rejected: current password did not match"
+        });
+
+        throw createError("Current password is incorrect", 401);
+    }
+
+    if (await bcrypt.compare(NewPassword, user.PasswordHash)) {
+        throw createError(
+            "New password must be different from the current password",
+            400
+        );
+    }
+
+    const passwordHash = await bcrypt.hash(NewPassword, 12);
+    const now = new Date();
+
+    await prisma.$transaction(async (tx) => {
+        await tx.users.update({
+            where: { UserID: userId },
+            data: { PasswordHash: passwordHash }
+        });
+
+        // A password change ends every existing session.
+        await tx.refreshTokens.updateMany({
+            where: { UserID: userId, RevokedAt: null },
+            data: { RevokedAt: now }
+        });
+
+        // Any reset link that is still open stops working too.
+        await tx.passwordResetTokens.updateMany({
+            where: { UserID: userId, UsedAt: null },
+            data: { UsedAt: now }
+        });
+
+        await writeAuditLog(tx, {
+            userId,
+            actionType: AUDIT_ACTIONS.PASSWORD_CHANGED,
+            tableName: "Users",
+            recordId: userId,
+            details: "Password changed; all refresh tokens revoked"
+        });
+    });
+
+    return {
+        message: "Password changed. Sign in again on every device."
+    };
+};
+
+// =====================================
+// Request Password Reset
+// =====================================
+const PASSWORD_RESET_TOKEN_BYTES = 32;
+const PASSWORD_RESET_TOKEN_MINUTES = 30;
+const PASSWORD_RESET_RESPONSE =
+    "If that email belongs to an active account, a reset link has been created.";
+
+const requestPasswordReset = async ({ Email } = {}) => {
+    const normalizedEmail = normalizeEmail(Email);
+
+    const user = await authRepository.findUserByEmail(normalizedEmail);
+
+    // Unknown and inactive accounts get the same answer, so the endpoint cannot
+    // be used to discover which addresses exist.
+    if (!user || !user.IsActive) {
+        return { message: PASSWORD_RESET_RESPONSE };
+    }
+
+    const token = crypto
+        .randomBytes(PASSWORD_RESET_TOKEN_BYTES)
+        .toString("base64url");
+
+    await authRepository.createPasswordResetToken({
+        UserID: user.UserID,
+        TokenHash: hashToken(token),
+        ExpiresAt: new Date(
+            Date.now() + PASSWORD_RESET_TOKEN_MINUTES * 60 * 1000
+        )
+    });
+
+    await writeAuditLogSafely({
+        userId: user.UserID,
+        actionType: AUDIT_ACTIONS.PASSWORD_RESET_REQUESTED,
+        tableName: "PasswordResetTokens",
+        details: "Password reset token issued"
+    });
+
+    // The token is never logged and never returned in a response.
+    await deliverPasswordResetToken({ user, token });
+
+    return { message: PASSWORD_RESET_RESPONSE };
+};
+
+// =====================================
+// Reset Password With A Token
+// =====================================
+const resetPassword = async ({ Token, NewPassword } = {}) => {
+    validateTokenSecrets();
+
+    if (typeof Token !== "string" || !Token.trim()) {
+        throw createError("Reset token is required", 400);
+    }
+
+    validatePassword(NewPassword);
+
+    const storedToken = await authRepository.findPasswordResetTokenByHash(
+        hashToken(Token.trim())
+    );
+
+    if (
+        !storedToken ||
+        storedToken.UsedAt ||
+        storedToken.ExpiresAt <= new Date()
+    ) {
+        throw createError("Reset token is invalid or has expired", 400);
+    }
+
+    const user = await authRepository.findUserById(storedToken.UserID);
+
+    if (!user || !user.IsActive) {
+        throw createError("User account is unavailable", 400);
+    }
+
+    const passwordHash = await bcrypt.hash(NewPassword, 12);
+    const now = new Date();
+
+    await prisma.$transaction(async (tx) => {
+        // Conditional consume: the token can only be spent once, even if two
+        // requests arrive with it at the same time.
+        const consumed = await tx.passwordResetTokens.updateMany({
+            where: {
+                ResetTokenID: storedToken.ResetTokenID,
+                UsedAt: null,
+                ExpiresAt: { gt: now }
+            },
+            data: { UsedAt: now }
+        });
+
+        if (consumed.count !== 1) {
+            const error = createError(
+                "Reset token is invalid or has expired",
+                400
+            );
+
+            error.code = "RESET_TOKEN_REJECTED";
+            throw error;
+        }
+
+        await tx.users.update({
+            where: { UserID: storedToken.UserID },
+            data: { PasswordHash: passwordHash }
+        });
+
+        await tx.refreshTokens.updateMany({
+            where: { UserID: storedToken.UserID, RevokedAt: null },
+            data: { RevokedAt: now }
+        });
+
+        await writeAuditLog(tx, {
+            userId: storedToken.UserID,
+            actionType: AUDIT_ACTIONS.PASSWORD_RESET_COMPLETED,
+            tableName: "Users",
+            recordId: storedToken.UserID,
+            details: "Password reset with a single-use token; all refresh tokens revoked"
+        });
+    });
+
+    return {
+        message: "Password reset. Sign in with your new password."
+    };
+};
+
+// =====================================
 // Export Services
 // =====================================
 return {
     register,
     login,
     refreshAccessToken,
-    logout
+    logout,
+    changePassword,
+    requestPasswordReset,
+    resetPassword
 };
 };
 
