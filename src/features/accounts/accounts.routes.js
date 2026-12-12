@@ -5,13 +5,13 @@ const router = express.Router();
 const accountsController = require("./accounts.controller");
 
 const { authenticateToken } = require("../auth/auth.middleware");
-const { authorizePermission } = require("../roles/roles.middleware");
+const { authorizeOperation } = require("../roles/roles.middleware");
 
 // Get My Accounts
 router.get(
     "/my",
     authenticateToken,
-    authorizePermission("ViewAccounts"),
+    authorizeOperation({ operation: "accounts:list", action: "list", permission: "ViewAccounts" }),
     accountsController.getMyAccounts
 );
 
@@ -19,7 +19,7 @@ router.get(
 router.get(
     "/",
     authenticateToken,
-    authorizePermission("ViewAccounts"),
+    authorizeOperation({ operation: "accounts:list", action: "list", permission: "ViewAccounts" }),
     accountsController.getAllAccounts
 );
 
@@ -27,7 +27,7 @@ router.get(
 router.get(
     "/:id",
     authenticateToken,
-    authorizePermission("ViewAccounts"),
+    authorizeOperation({ operation: "accounts:get", action: "read", permission: "ViewAccounts" }),
     accountsController.getAccountById
 );
 
@@ -35,7 +35,7 @@ router.get(
 router.post(
     "/",
     authenticateToken,
-    authorizePermission("CreateAccount"),
+    authorizeOperation({ operation: "accounts:create", action: "create", permission: "CreateAccount" }),
     accountsController.createAccount
 );
 
@@ -43,7 +43,7 @@ router.post(
 router.put(
     "/:id",
     authenticateToken,
-    authorizePermission("UpdateAccount"),
+    authorizeOperation({ operation: "accounts:update", action: "update", permission: "UpdateAccount" }),
     accountsController.updateAccount
 );
 
@@ -51,7 +51,7 @@ router.put(
 router.delete(
     "/:id",
     authenticateToken,
-    authorizePermission("CloseAccount"),
+    authorizeOperation({ operation: "accounts:close", action: "close-account", permission: "CloseAccount" }),
     accountsController.deleteAccount
 );
 
@@ -59,7 +59,7 @@ router.delete(
 router.patch(
     "/:id/freeze",
     authenticateToken,
-    authorizePermission("FreezeAccount"),
+    authorizeOperation({ operation: "accounts:freeze", action: "freeze-account", permission: "FreezeAccount" }),
     accountsController.freezeAccount
 );
 
@@ -67,7 +67,7 @@ router.patch(
 router.patch(
     "/:id/unfreeze",
     authenticateToken,
-    authorizePermission("FreezeAccount"),
+    authorizeOperation({ operation: "accounts:unfreeze", action: "unfreeze-account", permission: "FreezeAccount" }),
     accountsController.unfreezeAccount
 );
 

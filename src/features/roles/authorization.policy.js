@@ -18,6 +18,8 @@ const CUSTOMER_OPERATIONS = Object.freeze({
     "accounts:list": { action: "list", permission: "ViewAccounts" },
     "accounts:get": { action: "read", permission: "ViewAccounts" },
     "accounts:create": { action: "create", permission: "CreateAccount" },
+    "account-types:list": { action: "list", permission: "ViewAccounts", ownerRequired: false },
+    "account-types:get": { action: "read", permission: "ViewAccounts", ownerRequired: false },
     "transactions:list": { action: "list", permission: "ViewTransactions" },
     "transactions:get": { action: "read", permission: "ViewTransactions" },
     "transactions:deposit": { action: "deposit", permission: "MakeDeposit" },
@@ -99,6 +101,13 @@ const isApprovedCustomerOperation = (operation, permission, action) => {
         approved.action === action.trim().toLowerCase();
 };
 
+const isCustomerOwnerRequired = (operation) => {
+    const approved = typeof operation === "string"
+        ? CUSTOMER_OPERATIONS[operation.trim()]
+        : null;
+    return !approved || approved.ownerRequired !== false;
+};
+
 const canPerformAction = (principal, action, operation, permission) => {
     if (isAdmin(principal)) return typeof action === "string" && Boolean(action.trim());
     if (isAuditor(principal)) {
@@ -146,6 +155,8 @@ const canAccess = (principal, {
         return false;
     }
     if (isAdmin(principal)) return true;
+    if (getRoleKey(principal) === ROLE_KEYS.CUSTOMER &&
+        !isCustomerOwnerRequired(operation)) return true;
     return canAccessOwner(principal, ownerUserId, { permission, operation, action });
 };
 
@@ -160,5 +171,6 @@ module.exports = {
     isAdminOnlyOperation,
     canPerformAdminOnlyAction,
     canAccessOwner,
+    isCustomerOwnerRequired,
     canAccess
 };
