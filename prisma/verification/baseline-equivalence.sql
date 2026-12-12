@@ -379,9 +379,32 @@ FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONV
 
 /* A baseline-target schema must not contain user tables outside dbo or extras in dbo. */
 INSERT INTO @Mismatches
+SELECT N'EXTRA SCHEMA',s.name,N'<no user schemas besides dbo>',N'<present>'
+FROM sys.schemas s WHERE s.schema_id>4 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+
+INSERT INTO @Mismatches
 SELECT N'EXTRA TABLE',CONCAT(s.name,N'.',t.name),N'<no extra tables>',N'<present>'
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 WHERE t.is_ms_shipped=0 AND (s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR NOT EXISTS(SELECT 1 FROM @ExpectedTables e WHERE e.TableName COLLATE DATABASE_DEFAULT=t.name COLLATE DATABASE_DEFAULT));
+
+/* Non-dbo tables are already unexpected; enumerate their attached baseline object categories too. */
+INSERT INTO @Mismatches
+SELECT N'EXTRA INDEX',CONCAT(s.name,N'.',t.name,N'.',i.name),N'<no indexes outside dbo baseline tables>',N'<present>'
+FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
+WHERE i.index_id>0 AND t.is_ms_shipped=0 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+INSERT INTO @Mismatches
+SELECT N'EXTRA FOREIGN KEY',CONCAT(s.name,N'.',t.name,N'.',fk.name),N'<no foreign keys outside dbo baseline tables>',N'<present>'
+FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id=fk.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
+WHERE t.is_ms_shipped=0 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+INSERT INTO @Mismatches
+SELECT N'EXTRA CHECK',CONCAT(s.name,N'.',t.name,N'.',cc.name),N'<no CHECK constraints outside dbo baseline tables>',N'<present>'
+FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
+WHERE t.is_ms_shipped=0 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+INSERT INTO @Mismatches
+SELECT N'EXTRA DEFAULT',CONCAT(s.name,N'.',t.name,N'.',c.name,N'.',dc.name),N'<no defaults outside dbo baseline tables>',N'<present>'
+FROM sys.default_constraints dc JOIN sys.tables t ON t.object_id=dc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN sys.columns c ON c.object_id=dc.parent_object_id AND c.column_id=dc.parent_column_id
+WHERE t.is_ms_shipped=0 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
 
 /* The baseline defines no table triggers; triggers can alter writes and are therefore structural drift. */
 INSERT INTO @Mismatches

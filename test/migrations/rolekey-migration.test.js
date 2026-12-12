@@ -410,6 +410,11 @@ test("baseline equivalence detects duplicate structural candidates and unexpecte
     assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
     assert.match(baselineEquivalence, /FULL JOIN \(SELECT t\.name TableName FROM sys\.tables/);
     assert.match(baselineEquivalence, /EXTRA TABLE/);
+    assert.match(baselineEquivalence, /EXTRA SCHEMA/);
+    assert.match(baselineEquivalence, /EXTRA INDEX/);
+    assert.match(baselineEquivalence, /EXTRA FOREIGN KEY/);
+    assert.match(baselineEquivalence, /EXTRA CHECK/);
+    assert.match(baselineEquivalence, /EXTRA DEFAULT/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
 });
 
