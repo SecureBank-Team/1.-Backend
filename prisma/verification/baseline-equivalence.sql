@@ -173,7 +173,7 @@ DECLARE @Mismatches TABLE (Category nvarchar(40), ObjectName nvarchar(300), Expe
 INSERT INTO @Mismatches
 SELECT N'TABLE', COALESCE(e.TableName,a.TableName), IIF(e.TableName IS NULL,N'<absent>',N'<present>'), IIF(a.TableName IS NULL,N'<absent>',N'<present>')
 FROM (SELECT TableName FROM @ExpectedTables) e
-FULL JOIN (SELECT t.name TableName FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo' AND t.is_ms_shipped=0) a ON a.TableName=e.TableName
+FULL JOIN (SELECT t.name TableName FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND t.is_ms_shipped=0) a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT
 WHERE e.TableName IS NULL OR a.TableName IS NULL;
 
 /* Columns: exact set and SQL Server type metadata, nullability, identity and default constraint. */
@@ -190,18 +190,18 @@ WHERE e.TableName IS NULL OR a.TableName IS NULL;
  FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id JOIN sys.columns c ON c.object_id=t.object_id
  JOIN sys.types ty ON ty.user_type_id=c.user_type_id LEFT JOIN sys.identity_columns ic ON ic.object_id=c.object_id AND ic.column_id=c.column_id
  LEFT JOIN sys.default_constraints dc ON dc.parent_object_id=c.object_id AND dc.parent_column_id=c.column_id
- WHERE s.name=N'dbo' AND t.is_ms_shipped=0
+ WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND t.is_ms_shipped=0
 )
 INSERT INTO @Mismatches
 SELECT N'COLUMN',CONCAT(COALESCE(e.TableName,a.TableName),N'.',COALESCE(e.ColumnName,a.ColumnName)),
  CASE WHEN e.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(e.TypeName,N'|len=',e.MaxLength,N'|p=',e.PrecisionValue,N'|s=',e.ScaleValue,N'|null=',e.IsNullable,N'|identity=',e.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),e.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),e.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(e.DefaultExpression,N'<none>')) END,
  CASE WHEN a.ColumnName IS NULL THEN N'<absent>' ELSE CONCAT(a.TypeName,N'|len=',a.MaxLength,N'|p=',a.PrecisionValue,N'|s=',a.ScaleValue,N'|null=',a.IsNullable,N'|identity=',a.IsIdentity,N'|seed=',COALESCE(CONVERT(nvarchar(40),a.IdentitySeed),N'-'),N'|inc=',COALESCE(CONVERT(nvarchar(40),a.IdentityIncrement),N'-'),N'|default-expression=',COALESCE(a.DefaultExpression,N'<none>')) END
-FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName=e.TableName AND a.ColumnName=e.ColumnName
-WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
+FROM @ExpectedColumns e FULL JOIN ActualColumns a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND a.ColumnName COLLATE DATABASE_DEFAULT=e.ColumnName COLLATE DATABASE_DEFAULT
+WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR a.TypeName COLLATE DATABASE_DEFAULT<>e.TypeName COLLATE DATABASE_DEFAULT OR e.MaxLength<>a.MaxLength OR e.PrecisionValue<>a.PrecisionValue OR e.ScaleValue<>a.ScaleValue OR e.IsNullable<>a.IsNullable OR e.IsIdentity<>a.IsIdentity OR ISNULL(e.IdentitySeed,-999)<>ISNULL(a.IdentitySeed,-999) OR ISNULL(e.IdentityIncrement,-999)<>ISNULL(a.IdentityIncrement,-999) OR
  a.IsComputed=1 OR a.IsSparse=1 OR a.IsRowGuid=1 OR a.GeneratedAlwaysType<>0 OR a.IsHidden=1 OR a.IsFileStream=1 OR
- a.IsAnsiPadded<>CASE WHEN a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant') THEN 1 ELSE 0 END OR
+ a.IsAnsiPadded<>CASE WHEN a.SystemTypeName COLLATE DATABASE_DEFAULT IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant') THEN 1 ELSE 0 END OR
  a.IsUserDefined=1 OR a.IsMasked=1 OR a.EncryptionType IS NOT NULL OR a.IdentityNotForReplication=1 OR a.RuleObjectId<>0 OR a.IsColumnSet=1 OR a.XmlCollectionId<>0 OR
- (a.SystemTypeName IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
+ (a.SystemTypeName COLLATE DATABASE_DEFAULT IN (N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext') AND (a.ColumnCollation IS NULL OR CONVERT(varbinary(256),a.ColumnCollation)<>CONVERT(varbinary(256),CAST(DATABASEPROPERTYEX(DB_NAME(),N'Collation') AS sysname)))) OR
  (ISNULL(CONVERT(varbinary(256),e.DefaultName),0x)<>ISNULL(CONVERT(varbinary(256),a.DefaultName),0x)) OR
  (e.DefaultExpression IS NULL AND a.DefaultObjectId<>0) OR (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NULL) OR
  (e.DefaultExpression IS NOT NULL AND a.DefaultExpression IS NOT NULL AND CONVERT(varbinary(max),LTRIM(RTRIM(a.DefaultExpression)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.DefaultExpression))));
@@ -215,20 +215,20 @@ WHERE e.ColumnName IS NULL OR a.ColumnName IS NULL OR e.TypeName<>a.TypeName OR 
         i.is_primary_key IsPrimaryKey,i.is_unique_constraint IsUniqueConstraint,i.is_disabled IsDisabled,i.has_filter HasFilter,i.filter_definition FilterDefinition,
         i.fill_factor AS [FillFactor],i.is_padded IsPadded,i.ignore_dup_key IgnoreDupKey,i.is_hypothetical IsHypothetical
  FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
- WHERE s.name=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0
+ WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND t.is_ms_shipped=0 AND i.index_id>0
 )
 INSERT INTO @Mismatches
 SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),N'<exact name and baseline structure>',
        CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
-FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName=e.TableName AND CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName)
+FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName)
 WHERE a.IndexName IS NULL OR a.IsUnique<>e.IsUnique OR CONVERT(varbinary(max),a.TypeDescription)<>CONVERT(varbinary(max),e.TypeDescription) OR CONVERT(varbinary(max),a.KeyColumns)<>CONVERT(varbinary(max),e.KeyColumns) OR
-      a.KeyDirections LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'')<>N'' OR
+      a.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%' OR ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT OR
       a.IsPrimaryKey<>e.IsPrimaryKey OR a.IsUniqueConstraint<>e.IsUniqueConstraint OR a.IsDisabled<>0 OR a.HasFilter<>0 OR
       a.FilterDefinition IS NOT NULL OR a.[FillFactor]<>0 OR a.IsPadded<>0 OR a.IgnoreDupKey<>0 OR a.IsHypothetical<>0
 UNION ALL
 SELECT N'INDEX',CONCAT(a.TableName,N'.',a.IndexName),N'<no unexpected index>',
        CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint)
-FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName=a.TableName AND CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName));
+FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),e.IndexName)=CONVERT(varbinary(256),a.IndexName));
 
 /* Foreign keys: exact names, dbo endpoints, ordered mappings, actions, and enforcement state. */
 ;WITH ActualFks AS (
@@ -241,14 +241,14 @@ FROM ActualIndexes a WHERE NOT EXISTS(SELECT 1 FROM @ExpectedIndexes e WHERE e.T
  FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
  JOIN sys.tables st ON st.object_id=fk.parent_object_id JOIN sys.schemas ss ON ss.schema_id=st.schema_id
  JOIN sys.tables tt ON tt.object_id=fk.referenced_object_id JOIN sys.schemas ts ON ts.schema_id=tt.schema_id
- WHERE ss.name=N'dbo'
+ WHERE ss.name COLLATE DATABASE_DEFAULT=N'dbo'
  GROUP BY fk.object_id,fk.name,ss.name,st.name,ts.name,tt.name,fk.delete_referential_action_desc,fk.update_referential_action_desc,fk.is_disabled,fk.is_not_trusted,fk.is_not_for_replication
 )
 INSERT INTO @Mismatches
 SELECT N'FOREIGN KEY',CONCAT(N'dbo.',e.SourceTable,N'.',e.FkName),N'<exact name, dbo endpoints, ordered columns and trusted enabled actions>',
        CASE WHEN a.object_id IS NULL THEN N'<missing>' ELSE CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedForeignKeys e LEFT JOIN ActualFks a ON CONVERT(varbinary(256),a.FkName)=CONVERT(varbinary(256),e.FkName)
-WHERE a.object_id IS NULL OR a.SourceSchema<>N'dbo' OR a.SourceTable<>e.SourceTable OR a.TargetSchema<>N'dbo' OR a.TargetTable<>e.TargetTable OR a.ColumnMapping<>e.ColumnMapping OR a.DeleteAction<>e.DeleteAction OR a.UpdateAction<>e.UpdateAction OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
+WHERE a.object_id IS NULL OR a.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.SourceTable COLLATE DATABASE_DEFAULT<>e.SourceTable COLLATE DATABASE_DEFAULT OR a.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR a.TargetTable COLLATE DATABASE_DEFAULT<>e.TargetTable COLLATE DATABASE_DEFAULT OR a.ColumnMapping COLLATE DATABASE_DEFAULT<>e.ColumnMapping COLLATE DATABASE_DEFAULT OR a.DeleteAction COLLATE DATABASE_DEFAULT<>e.DeleteAction COLLATE DATABASE_DEFAULT OR a.UpdateAction COLLATE DATABASE_DEFAULT<>e.UpdateAction COLLATE DATABASE_DEFAULT OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
 SELECT N'FOREIGN KEY',CONCAT(a.SourceSchema,N'.',a.SourceTable,N'.',a.FkName),N'<no unexpected foreign key>',CONCAT(a.SourceSchema,N'.',a.SourceTable,N' -> ',a.TargetSchema,N'.',a.TargetTable,N'|',a.ColumnMapping,N'|',a.DeleteAction,N'|',a.UpdateAction,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
 FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE CONVERT(varbinary(256),e.FkName)=CONVERT(varbinary(256),a.FkName));
@@ -256,13 +256,13 @@ FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE CO
 /* CHECK names and expressions are exact; only outer expression whitespace is trimmed. */
 ;WITH ActualChecks AS (
  SELECT cc.name CheckName,t.name TableName,cc.definition Definition,cc.is_disabled,cc.is_not_trusted,cc.is_not_for_replication
- FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=N'dbo'
+ FROM sys.check_constraints cc JOIN sys.tables t ON t.object_id=cc.parent_object_id JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo'
 )
 INSERT INTO @Mismatches
 SELECT N'CHECK',CONCAT(N'dbo.',e.TableName,N'.',e.CheckName),N'<exact name, expression, enabled and trusted>',
        CASE WHEN a.CheckName IS NULL THEN N'<missing>' ELSE CONCAT(a.TableName,N'|',a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
 FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
-WHERE a.CheckName IS NULL OR a.TableName<>e.TableName OR CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
+WHERE a.CheckName IS NULL OR a.TableName COLLATE DATABASE_DEFAULT<>e.TableName COLLATE DATABASE_DEFAULT OR CONVERT(varbinary(max),LTRIM(RTRIM(a.Definition)))<>CONVERT(varbinary(max),LTRIM(RTRIM(e.Definition))) OR a.is_disabled<>0 OR a.is_not_trusted<>0 OR a.is_not_for_replication<>0
 UNION ALL
 SELECT N'CHECK',CONCAT(N'dbo.',a.TableName,N'.',a.CheckName),N'<no unexpected CHECK>',CONCAT(a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication)
 FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONVERT(varbinary(256),e.CheckName)=CONVERT(varbinary(256),a.CheckName));
@@ -271,13 +271,13 @@ FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONV
 INSERT INTO @Mismatches
 SELECT N'EXTRA TABLE',CONCAT(s.name,N'.',t.name),N'<no extra tables>',N'<present>'
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-WHERE t.is_ms_shipped=0 AND (s.name<>N'dbo' OR NOT EXISTS(SELECT 1 FROM @ExpectedTables e WHERE e.TableName=t.name));
+WHERE t.is_ms_shipped=0 AND (s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR NOT EXISTS(SELECT 1 FROM @ExpectedTables e WHERE e.TableName COLLATE DATABASE_DEFAULT=t.name COLLATE DATABASE_DEFAULT));
 
 /* The baseline defines no table triggers; triggers can alter writes and are therefore structural drift. */
 INSERT INTO @Mismatches
 SELECT N'EXTRA TRIGGER',CONCAT(OBJECT_SCHEMA_NAME(tr.parent_id),N'.',OBJECT_NAME(tr.parent_id),N'.',tr.name),N'<no trigger created by baseline>',N'<present>'
 FROM sys.triggers tr JOIN sys.tables t ON t.object_id=tr.parent_id JOIN sys.schemas s ON s.schema_id=t.schema_id
-WHERE s.name=N'dbo' AND tr.is_ms_shipped=0;
+WHERE s.name COLLATE DATABASE_DEFAULT=N'dbo' AND tr.is_ms_shipped=0;
 
 IF EXISTS(SELECT 1 FROM @Mismatches)
 BEGIN
