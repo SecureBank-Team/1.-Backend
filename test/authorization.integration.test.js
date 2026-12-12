@@ -18,6 +18,17 @@ const withMethods = async (target, replacements, callback) => {
     }
 };
 
+// The daily outflow counter row is created on the client, outside the money
+// transaction, so these tests replace the delegate on the client itself.
+const stubDailyOutflowCounter = (prisma) => {
+    const original = prisma.dailyOutflowCounters;
+    const calls = { creates: 0 };
+    prisma.dailyOutflowCounters = {
+        create: async () => { calls.creates += 1; return {}; }
+    };
+    return { calls, restore: () => { prisma.dailyOutflowCounters = original; } };
+};
+
 const invokeMiddleware = (middleware, user) => {
     const result = { status: null, body: null, next: false };
     const res = {
@@ -126,6 +137,7 @@ test("transfer failure inside the transaction rolls back earlier balance changes
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
     const originalTransaction = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
     const state = { senderBalance: 100, receiverBalance: 10 };
     let transactionCalls = 0;
     prisma.$transaction = async (callback) => {
@@ -149,6 +161,7 @@ test("transfer failure inside the transaction rolls back earlier balance changes
                 create: async () => ({ TransactionID: 3n }),
                 aggregate: async () => ({ _sum: { Amount: null } })
             },
+            dailyOutflowCounters: { updateMany: async () => ({ count: 1 }) },
             transactionLedger: { create: async () => ({}) }
         };
         try {
@@ -164,6 +177,7 @@ test("transfer failure inside the transaction rolls back earlier balance changes
         assert.deepEqual(state, { senderBalance: 100, receiverBalance: 10 });
     } finally {
         prisma.$transaction = originalTransaction;
+        counter.restore();
     }
 });
 
@@ -276,6 +290,8 @@ const makeTransferTransaction = ({
             create: async () => { calls.push(["transaction-create"]); return { TransactionID: 9n }; },
             aggregate: async () => ({ _sum: { Amount: null } })
         },
+        dailyOutflowCounters: { updateMany: async () => ({ count: 1 }) },
+        auditLogs: { create: async () => ({}) },
         transactionLedger: { create: async ({ data }) => {
             calls.push(["ledger-create", data]);
             if (failLedger) throw new Error("mock ledger failure");
@@ -290,6 +306,7 @@ test("transfer rejects a transfer to the sender's own account number before any 
     const service = require("../src/features/transactions/transactions.service");
     const original = prisma.$transaction;
     const ownAccount = { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "100" };
+    const counter = stubDailyOutflowCounter(prisma);
     const fixture = makeTransferTransaction({ receiver: ownAccount });
     prisma.$transaction = async (callback) => callback(fixture.tx);
     try {
@@ -297,6 +314,7 @@ test("transfer rejects a transfer to the sender's own account number before any 
         assert.equal(fixture.calls.some(([kind]) => kind === "balance-update" || kind === "transaction-create"), false);
     } finally {
         prisma.$transaction = original;
+        counter.restore();
     }
 });
 
@@ -304,6 +322,7 @@ test("Customer cannot use another owner's source account and no transfer writes 
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
     const original = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
     const fixture = makeTransferTransaction({ sender: null });
     prisma.$transaction = async (callback) => callback(fixture.tx);
     try {
@@ -311,6 +330,7 @@ test("Customer cannot use another owner's source account and no transfer writes 
         assert.deepEqual(fixture.calls, [["find-source", { where: { AccountID: 1n, UserID: 42 } }]]);
     } finally {
         prisma.$transaction = original;
+        counter.restore();
     }
 });
 
@@ -324,6 +344,7 @@ test("transfer status, currency, and balance validation stop writes", async () =
         { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "5" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 409 },
         { sender: { AccountID: 1n, UserID: 42, AccountStatus: "Active", CurrencyCode: "USD", Balance: "100" }, receiver: { AccountID: 2n, UserID: 99, AccountStatus: "Active", CurrencyCode: "EGP", Balance: "10" }, amount: "10", statusCode: 404 }
     ];
+    const counter = stubDailyOutflowCounter(prisma);
     try {
         for (const scenario of cases) {
             const fixture = makeTransferTransaction(scenario);
@@ -333,6 +354,7 @@ test("transfer status, currency, and balance validation stop writes", async () =
         }
     } finally {
         prisma.$transaction = original;
+        counter.restore();
     }
 });
 
@@ -340,6 +362,7 @@ test("ledger-write failures propagate and stop later transfer writes", async () 
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
     const original = prisma.$transaction;
+    const counter = stubDailyOutflowCounter(prisma);
     const fixture = makeTransferTransaction({ failLedger: true });
     prisma.$transaction = async (callback) => callback(fixture.tx);
     try {
@@ -348,6 +371,7 @@ test("ledger-write failures propagate and stop later transfer writes", async () 
         assert.equal(fixture.calls.some(([kind]) => kind === "transaction-create"), true);
     } finally {
         prisma.$transaction = original;
+        counter.restore();
     }
 });
 
