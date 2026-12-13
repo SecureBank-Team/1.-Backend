@@ -1,4 +1,3 @@
-
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
@@ -6,14 +5,15 @@ SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    -- Safety guard: refuse to run against any database other than the reviewed target.
+    -- Safety guard
     IF DB_NAME() <> N'db87008'
         THROW 51021, 'Wrong database. RoleKey migration is restricted to db87008.', 1;
 
     IF SCHEMA_ID(N'dbo') IS NULL
         THROW 51000, 'RoleKey migration requires the dbo schema.', 1;
 
-    IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)) <> N'SQL_Latin1_General_CP1_CI_AS'
+    IF CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128))
+       <> N'SQL_Latin1_General_CP1_CI_AS'
         THROW 51018, 'RoleKey migration requires the reviewed SQL Server database collation.', 1;
 
     DECLARE @ProductMajorVersion INT =
@@ -43,10 +43,8 @@ BEGIN TRY
     IF EXISTS (
         SELECT 1
         FROM sys.indexes AS i
-        INNER JOIN sys.objects AS o
-            ON o.object_id = i.object_id
-        INNER JOIN sys.schemas AS s
-            ON s.schema_id = o.schema_id
+        INNER JOIN sys.objects AS o ON o.object_id = i.object_id
+        INNER JOIN sys.schemas AS s ON s.schema_id = o.schema_id
         WHERE s.name = N'dbo'
           AND o.name = N'Roles'
           AND i.name = N'UX_Roles_RoleKey_NonNull'
@@ -70,7 +68,8 @@ BEGIN TRY
         WHERE (
             SELECT COUNT_BIG(*)
             FROM dbo.Roles AS r WITH (UPDLOCK, HOLDLOCK)
-            WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = m.NormalizedRoleName
+            WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
+                = m.NormalizedRoleName COLLATE DATABASE_DEFAULT
         ) <> 1
     )
         THROW 51005, 'Each canonical role name must match exactly one existing role.', 1;
@@ -78,7 +77,7 @@ BEGIN TRY
     IF (
         SELECT COUNT_BIG(*)
         FROM dbo.Roles AS r WITH (UPDLOCK, HOLDLOCK)
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'EMPLOYEE'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'EMPLOYEE'
     ) <> 1
         THROW 51006, 'The existing Employee role row must be present exactly once and remain untouched.', 1;
 
@@ -103,7 +102,8 @@ BEGIN TRY
         WHERE (
             SELECT COUNT_BIG(*)
             FROM dbo.Permissions AS p WITH (UPDLOCK, HOLDLOCK)
-            WHERE UPPER(LTRIM(RTRIM(p.PermissionName))) = UPPER(e.PermissionName)
+            WHERE UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
+                = UPPER(e.PermissionName) COLLATE DATABASE_DEFAULT
         ) <> 1
     )
         THROW 51008, 'Each reviewed permission name must match exactly one permission row.', 1;
@@ -134,28 +134,37 @@ BEGIN TRY
         (N'AUDITOR', N'CreateAccount'), (N'AUDITOR', N'ViewAccounts');
 
     IF EXISTS (
-        SELECT NormalizedRoleName,
-               UPPER(LTRIM(RTRIM(PermissionName))) AS PermissionName
+        SELECT
+            NormalizedRoleName COLLATE DATABASE_DEFAULT,
+            UPPER(LTRIM(RTRIM(PermissionName))) COLLATE DATABASE_DEFAULT
         FROM @ExpectedBefore
+
         EXCEPT
-        SELECT UPPER(LTRIM(RTRIM(r.RoleName))),
-               UPPER(LTRIM(RTRIM(p.PermissionName)))
+
+        SELECT
+            UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT,
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName)))
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
             IN (N'ADMIN', N'EMPLOYEE', N'CUSTOMER', N'AUDITOR')
-    ) OR EXISTS (
-        SELECT UPPER(LTRIM(RTRIM(r.RoleName))),
-               UPPER(LTRIM(RTRIM(p.PermissionName)))
+    )
+    OR EXISTS (
+        SELECT
+            UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT,
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName)))
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
             IN (N'ADMIN', N'EMPLOYEE', N'CUSTOMER', N'AUDITOR')
+
         EXCEPT
-        SELECT NormalizedRoleName,
-               UPPER(LTRIM(RTRIM(PermissionName)))
+
+        SELECT
+            NormalizedRoleName COLLATE DATABASE_DEFAULT,
+            UPPER(LTRIM(RTRIM(PermissionName))) COLLATE DATABASE_DEFAULT
         FROM @ExpectedBefore
     )
         THROW 51009, 'Canonical or Employee permission assignments differ from the reviewed pre-migration inventory.', 1;
@@ -196,7 +205,7 @@ BEGIN TRY
     FROM dbo.Roles AS r
     JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
     JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'ADMIN';
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'ADMIN';
 
     DECLARE @UnmanagedPermissionsBefore TABLE (
         RoleID INT NOT NULL,
@@ -209,7 +218,7 @@ BEGIN TRY
     FROM dbo.Roles AS r
     JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
     JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName)))
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
         NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR');
 
     DECLARE @ForeignKeysBefore TABLE (
@@ -320,13 +329,13 @@ BEGIN TRY
     DELETE rp
     FROM dbo.RolePermissions AS rp
     JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'CUSTOMER'
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'CUSTOMER'
       AND NOT EXISTS (
           SELECT 1
           FROM @CustomerTarget AS target
           JOIN dbo.Permissions AS p
-            ON UPPER(LTRIM(RTRIM(p.PermissionName))) =
-               UPPER(target.PermissionName)
+            ON UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
+             = UPPER(target.PermissionName) COLLATE DATABASE_DEFAULT
           WHERE p.PermissionID = rp.PermissionID
       );
 
@@ -335,9 +344,9 @@ BEGIN TRY
     FROM dbo.Roles AS r
     CROSS JOIN @CustomerTarget AS target
     JOIN dbo.Permissions AS p
-      ON UPPER(LTRIM(RTRIM(p.PermissionName))) =
-         UPPER(target.PermissionName)
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'CUSTOMER'
+      ON UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
+       = UPPER(target.PermissionName) COLLATE DATABASE_DEFAULT
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'CUSTOMER'
       AND NOT EXISTS (
           SELECT 1
           FROM dbo.RolePermissions AS rp
@@ -348,13 +357,13 @@ BEGIN TRY
     DELETE rp
     FROM dbo.RolePermissions AS rp
     JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'AUDITOR'
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'AUDITOR'
       AND NOT EXISTS (
           SELECT 1
           FROM @AuditorTarget AS target
           JOIN dbo.Permissions AS p
-            ON UPPER(LTRIM(RTRIM(p.PermissionName))) =
-               UPPER(target.PermissionName)
+            ON UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
+             = UPPER(target.PermissionName) COLLATE DATABASE_DEFAULT
           WHERE p.PermissionID = rp.PermissionID
       );
 
@@ -363,9 +372,9 @@ BEGIN TRY
     FROM dbo.Roles AS r
     CROSS JOIN @AuditorTarget AS target
     JOIN dbo.Permissions AS p
-      ON UPPER(LTRIM(RTRIM(p.PermissionName))) =
-         UPPER(target.PermissionName)
-    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'AUDITOR'
+      ON UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
+       = UPPER(target.PermissionName) COLLATE DATABASE_DEFAULT
+    WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'AUDITOR'
       AND NOT EXISTS (
           SELECT 1
           FROM dbo.RolePermissions AS rp
@@ -408,116 +417,159 @@ BEGIN TRY
         SELECT COUNT_BIG(*)
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'CUSTOMER'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'CUSTOMER'
     ) <> 7
 
     OR EXISTS (
-        SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+        SELECT
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'CUSTOMER'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'CUSTOMER'
+
         EXCEPT
-        SELECT UPPER(PermissionName)
+
+        SELECT UPPER(PermissionName) COLLATE DATABASE_DEFAULT
         FROM @CustomerTarget
     )
 
     OR EXISTS (
-        SELECT UPPER(PermissionName)
+        SELECT UPPER(PermissionName) COLLATE DATABASE_DEFAULT
         FROM @CustomerTarget
+
         EXCEPT
-        SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+
+        SELECT
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'CUSTOMER'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'CUSTOMER'
     )
 
     OR (
         SELECT COUNT_BIG(*)
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'AUDITOR'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'AUDITOR'
     ) <> 3
 
     OR EXISTS (
-        SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+        SELECT
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'AUDITOR'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'AUDITOR'
+
         EXCEPT
-        SELECT UPPER(PermissionName)
+
+        SELECT UPPER(PermissionName) COLLATE DATABASE_DEFAULT
         FROM @AuditorTarget
     )
 
     OR EXISTS (
-        SELECT UPPER(PermissionName)
+        SELECT UPPER(PermissionName) COLLATE DATABASE_DEFAULT
         FROM @AuditorTarget
+
         EXCEPT
-        SELECT UPPER(LTRIM(RTRIM(p.PermissionName)))
+
+        SELECT
+            UPPER(LTRIM(RTRIM(p.PermissionName))) COLLATE DATABASE_DEFAULT
         FROM dbo.RolePermissions AS rp
         JOIN dbo.Roles AS r ON r.RoleID = rp.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'AUDITOR'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'AUDITOR'
     )
         THROW 51012, 'Customer or Auditor permission postcondition failed.', 1;
 
     IF EXISTS (
-        SELECT PermissionName
+        SELECT PermissionName COLLATE DATABASE_DEFAULT
         FROM @AdminPermissionsBefore
+
         EXCEPT
-        SELECT p.PermissionName
+
+        SELECT p.PermissionName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'ADMIN'
-    ) OR EXISTS (
-        SELECT p.PermissionName
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'ADMIN'
+    )
+    OR EXISTS (
+        SELECT p.PermissionName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) = N'ADMIN'
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT = N'ADMIN'
+
         EXCEPT
-        SELECT PermissionName
+
+        SELECT PermissionName COLLATE DATABASE_DEFAULT
         FROM @AdminPermissionsBefore
     )
         THROW 51013, 'Admin permission assignments changed unexpectedly.', 1;
 
     IF EXISTS (
-        SELECT RoleID, PermissionName
+        SELECT
+            RoleID,
+            PermissionName COLLATE DATABASE_DEFAULT
         FROM @UnmanagedPermissionsBefore
+
         EXCEPT
-        SELECT r.RoleID, p.PermissionName
+
+        SELECT
+            r.RoleID,
+            p.PermissionName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName)))
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
             NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR')
-    ) OR EXISTS (
-        SELECT r.RoleID, p.PermissionName
+    )
+    OR EXISTS (
+        SELECT
+            r.RoleID,
+            p.PermissionName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles AS r
         JOIN dbo.RolePermissions AS rp ON rp.RoleID = r.RoleID
         JOIN dbo.Permissions AS p ON p.PermissionID = rp.PermissionID
-        WHERE UPPER(LTRIM(RTRIM(r.RoleName)))
+        WHERE UPPER(LTRIM(RTRIM(r.RoleName))) COLLATE DATABASE_DEFAULT
             NOT IN (N'ADMIN', N'CUSTOMER', N'AUDITOR')
+
         EXCEPT
-        SELECT RoleID, PermissionName
+
+        SELECT
+            RoleID,
+            PermissionName COLLATE DATABASE_DEFAULT
         FROM @UnmanagedPermissionsBefore
     )
         THROW 51014, 'Employee or custom-role permission assignments changed unexpectedly.', 1;
 
     IF EXISTS (
-        SELECT RoleID, RoleName
+        SELECT
+            RoleID,
+            RoleName COLLATE DATABASE_DEFAULT
         FROM @RolesBefore
+
         EXCEPT
-        SELECT RoleID, RoleName
+
+        SELECT
+            RoleID,
+            RoleName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles
-    ) OR EXISTS (
-        SELECT RoleID, RoleName
+    )
+    OR EXISTS (
+        SELECT
+            RoleID,
+            RoleName COLLATE DATABASE_DEFAULT
         FROM dbo.Roles
+
         EXCEPT
-        SELECT RoleID, RoleName
+
+        SELECT
+            RoleID,
+            RoleName COLLATE DATABASE_DEFAULT
         FROM @RolesBefore
     )
         THROW 51015, 'Role rows changed unexpectedly.', 1;
@@ -525,13 +577,18 @@ BEGIN TRY
     IF EXISTS (
         SELECT UserID, RoleID
         FROM @UsersBefore
+
         EXCEPT
+
         SELECT UserID, RoleID
         FROM dbo.Users
-    ) OR EXISTS (
+    )
+    OR EXISTS (
         SELECT UserID, RoleID
         FROM dbo.Users
+
         EXCEPT
+
         SELECT UserID, RoleID
         FROM @UsersBefore
     )
@@ -540,13 +597,18 @@ BEGIN TRY
     IF EXISTS (
         SELECT EmployeeID, UserID
         FROM @EmployeesBefore
+
         EXCEPT
+
         SELECT EmployeeID, UserID
         FROM dbo.Employees
-    ) OR EXISTS (
+    )
+    OR EXISTS (
         SELECT EmployeeID, UserID
         FROM dbo.Employees
+
         EXCEPT
+
         SELECT EmployeeID, UserID
         FROM @EmployeesBefore
     )
@@ -554,18 +616,35 @@ BEGIN TRY
 
     IF EXISTS (
         SELECT
-            ForeignKeyName, SourceSchema, SourceTable, SourceColumn,
-            TargetSchema, TargetTable, TargetColumn, ConstraintColumnId,
-            DeleteAction, UpdateAction, IsDisabled, IsNotTrusted
+            ForeignKeyName COLLATE DATABASE_DEFAULT,
+            SourceSchema COLLATE DATABASE_DEFAULT,
+            SourceTable COLLATE DATABASE_DEFAULT,
+            SourceColumn COLLATE DATABASE_DEFAULT,
+            TargetSchema COLLATE DATABASE_DEFAULT,
+            TargetTable COLLATE DATABASE_DEFAULT,
+            TargetColumn COLLATE DATABASE_DEFAULT,
+            ConstraintColumnId,
+            DeleteAction COLLATE DATABASE_DEFAULT,
+            UpdateAction COLLATE DATABASE_DEFAULT,
+            IsDisabled,
+            IsNotTrusted
         FROM @ForeignKeysBefore
+
         EXCEPT
+
         SELECT
-            fk.name, sourceSchema.name, sourceTable.name, sourceColumn.name,
-            targetSchema.name, targetTable.name, targetColumn.name,
+            fk.name COLLATE DATABASE_DEFAULT,
+            sourceSchema.name COLLATE DATABASE_DEFAULT,
+            sourceTable.name COLLATE DATABASE_DEFAULT,
+            sourceColumn.name COLLATE DATABASE_DEFAULT,
+            targetSchema.name COLLATE DATABASE_DEFAULT,
+            targetTable.name COLLATE DATABASE_DEFAULT,
+            targetColumn.name COLLATE DATABASE_DEFAULT,
             fkc.constraint_column_id,
-            fk.delete_referential_action_desc,
-            fk.update_referential_action_desc,
-            fk.is_disabled, fk.is_not_trusted
+            fk.delete_referential_action_desc COLLATE DATABASE_DEFAULT,
+            fk.update_referential_action_desc COLLATE DATABASE_DEFAULT,
+            fk.is_disabled,
+            fk.is_not_trusted
         FROM sys.foreign_keys AS fk
         JOIN sys.foreign_key_columns AS fkc
             ON fkc.constraint_object_id = fk.object_id
@@ -583,14 +662,21 @@ BEGIN TRY
         JOIN sys.columns AS targetColumn
             ON targetColumn.object_id = fkc.referenced_object_id
            AND targetColumn.column_id = fkc.referenced_column_id
-    ) OR EXISTS (
+    )
+    OR EXISTS (
         SELECT
-            fk.name, sourceSchema.name, sourceTable.name, sourceColumn.name,
-            targetSchema.name, targetTable.name, targetColumn.name,
+            fk.name COLLATE DATABASE_DEFAULT,
+            sourceSchema.name COLLATE DATABASE_DEFAULT,
+            sourceTable.name COLLATE DATABASE_DEFAULT,
+            sourceColumn.name COLLATE DATABASE_DEFAULT,
+            targetSchema.name COLLATE DATABASE_DEFAULT,
+            targetTable.name COLLATE DATABASE_DEFAULT,
+            targetColumn.name COLLATE DATABASE_DEFAULT,
             fkc.constraint_column_id,
-            fk.delete_referential_action_desc,
-            fk.update_referential_action_desc,
-            fk.is_disabled, fk.is_not_trusted
+            fk.delete_referential_action_desc COLLATE DATABASE_DEFAULT,
+            fk.update_referential_action_desc COLLATE DATABASE_DEFAULT,
+            fk.is_disabled,
+            fk.is_not_trusted
         FROM sys.foreign_keys AS fk
         JOIN sys.foreign_key_columns AS fkc
             ON fkc.constraint_object_id = fk.object_id
@@ -608,11 +694,22 @@ BEGIN TRY
         JOIN sys.columns AS targetColumn
             ON targetColumn.object_id = fkc.referenced_object_id
            AND targetColumn.column_id = fkc.referenced_column_id
+
         EXCEPT
+
         SELECT
-            ForeignKeyName, SourceSchema, SourceTable, SourceColumn,
-            TargetSchema, TargetTable, TargetColumn, ConstraintColumnId,
-            DeleteAction, UpdateAction, IsDisabled, IsNotTrusted
+            ForeignKeyName COLLATE DATABASE_DEFAULT,
+            SourceSchema COLLATE DATABASE_DEFAULT,
+            SourceTable COLLATE DATABASE_DEFAULT,
+            SourceColumn COLLATE DATABASE_DEFAULT,
+            TargetSchema COLLATE DATABASE_DEFAULT,
+            TargetTable COLLATE DATABASE_DEFAULT,
+            TargetColumn COLLATE DATABASE_DEFAULT,
+            ConstraintColumnId,
+            DeleteAction COLLATE DATABASE_DEFAULT,
+            UpdateAction COLLATE DATABASE_DEFAULT,
+            IsDisabled,
+            IsNotTrusted
         FROM @ForeignKeysBefore
     )
         THROW 51020, 'Foreign-key relationships or trust state changed unexpectedly.', 1;
@@ -621,8 +718,10 @@ BEGIN TRY
 
     SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
     SET XACT_ABORT OFF;
+
 END TRY
 BEGIN CATCH
+
     IF XACT_STATE() <> 0
         ROLLBACK TRANSACTION;
 
@@ -630,4 +729,5 @@ BEGIN CATCH
     SET XACT_ABORT OFF;
 
     THROW;
+
 END CATCH;
