@@ -134,34 +134,51 @@ const findUsersByRole = async (roleKey) => {
 // =====================================
 // Update User
 // =====================================
-const updateUser = async (id, data) => {
-    return await prisma.users.update({
-        where: {
-            UserID: Number(id)
-        },
+const updateUser = async (id, data) => prisma.$transaction(async (tx) => {
+    const userId = Number(id);
+    const user = await tx.users.update({
+        where: { UserID: userId },
         data,
         select: {
-            UserID: true,
-            FullName: true,
-            Email: true,
-            Phone: true,
-            RoleID: true,
-            IsActive: true,
-            CreatedAt: true
+            UserID: true, FullName: true, Email: true, Phone: true,
+            RoleID: true, IsActive: true, CreatedAt: true
         }
     });
-};
+
+    if (data.IsActive === false) {
+        await tx.refreshTokens.updateMany({
+            where: { UserID: userId, RevokedAt: null },
+            data: { RevokedAt: new Date() }
+        });
+    }
+
+    return user;
+});
 
 // =====================================
 // Delete User
 // =====================================
-const deleteUser = async (id) => {
-    return await prisma.users.delete({
-        where: {
-            UserID: Number(id)
+const deactivateUser = async (id) => prisma.$transaction(async (tx) => {
+    const userId = Number(id);
+    const result = await tx.users.updateMany({
+        where: { UserID: userId, IsActive: true },
+        data: { IsActive: false }
+    });
+    if (result.count !== 1) return null;
+
+    await tx.refreshTokens.updateMany({
+        where: { UserID: userId, RevokedAt: null },
+        data: { RevokedAt: new Date() }
+    });
+
+    return tx.users.findUnique({
+        where: { UserID: userId },
+        select: {
+            UserID: true, FullName: true, Email: true, Phone: true,
+            RoleID: true, IsActive: true, CreatedAt: true
         }
     });
-};
+});
 
 
 // =====================================
@@ -176,5 +193,5 @@ module.exports = {
     findUserById,
     findUsersByRole,
     updateUser,
-    deleteUser
+    deactivateUser
 };

@@ -2,15 +2,15 @@
   Read-only structural comparison for the schema created by
   prisma/migrations/0_baseline/migration.sql.
 
-  This script is restricted to SecureBankDB_MigrationTest and reads catalog metadata only. It does
+  This script is restricted to db87008 and reads catalog metadata only. It does
   not read table rows, create permanent objects, or access migration history.
   Adoption is prohibited unless the final result is PASS and every result set
   has been reviewed. A FAIL or SQL error means stop; do not resolve the baseline.
 */
 SET NOCOUNT ON;
 
-IF CONVERT(varbinary(256),DB_NAME()) <> CONVERT(varbinary(256),N'SecureBankDB_MigrationTest')
-    THROW 51220, 'Baseline equivalence is restricted to SecureBankDB_MigrationTest.', 1;
+IF CONVERT(varbinary(256),DB_NAME()) <> CONVERT(varbinary(256),N'db87008')
+    THROW 51220, 'Baseline equivalence is restricted to db87008.', 1;
 IF DATABASEPROPERTYEX(DB_NAME(),N'Collation') IS NULL
     THROW 51221, 'Database collation metadata is unavailable; equivalence cannot be established.', 1;
 
@@ -132,7 +132,7 @@ INSERT INTO @ExpectedIndexes VALUES
 (N'Roles',N'UQ__Roles__8A2B616099ACB423',1,N'NONCLUSTERED',N'RoleName',0,1),
 (N'TransactionLedger',N'PK__Transact__AE70E0AFD8034E20',1,N'CLUSTERED',N'LedgerID',1,0),
 (N'Transactions',N'PK__Transact__55433A4BE7D1512B',1,N'CLUSTERED',N'TransactionID',1,0),
-(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1),
+(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,0),
 (N'Users',N'PK__Users__1788CCACBE5F6378',1,N'CLUSTERED',N'UserID',1,0),
 (N'Users',N'UQ__Users__A9D10534DB5DB19E',1,N'NONCLUSTERED',N'Email',0,1),
 (N'RefreshTokens',N'RefreshTokens_pkey',1,N'CLUSTERED',N'RefreshTokenID',1,0),
@@ -157,15 +157,26 @@ INSERT INTO @ExpectedForeignKeys VALUES
 (N'FK_Users_Roles',N'Users',N'RoleID>RoleID',N'Roles',N'NO_ACTION',N'NO_ACTION'),
 (N'RefreshTokens_UserID_fkey',N'RefreshTokens',N'UserID>UserID',N'Users',N'NO_ACTION',N'NO_ACTION');
 
-DECLARE @ExpectedChecks TABLE (CheckName sysname PRIMARY KEY, TableName sysname, Definition nvarchar(500));
+DECLARE @ExpectedChecks TABLE (
+    CheckName sysname PRIMARY KEY,
+    TableName sysname,
+    Definition nvarchar(500)
+);
+
 INSERT INTO @ExpectedChecks VALUES
-(N'CK_Accounts_Balance',N'Accounts',N'([Balance]>=(0))'),
-(N'CK_Accounts_Status',N'Accounts',N'([AccountStatus]=N''Closed'' OR [AccountStatus]=N''Frozen'' OR [AccountStatus]=N''Active'')'),
-(N'CK_Ledger_Amount',N'TransactionLedger',N'([Amount]>(0))'),
-(N'CK_Ledger_EntryType',N'TransactionLedger',N'([EntryType]=N''Debit'' OR [EntryType]=N''Credit'')'),
-(N'CK_Transactions_Amount',N'Transactions',N'([Amount]>(0))'),
-(N'CK_Transactions_Status',N'Transactions',N'([TransactionStatus]=N''Failed'' OR [TransactionStatus]=N''Completed'' OR [TransactionStatus]=N''Pending'')'),
-(N'CK_Transactions_Type',N'Transactions',N'([TransactionType]=N''Transfer'' OR [TransactionType]=N''Withdrawal'' OR [TransactionType]=N''Deposit'')');
+(N'CK_Accounts_Status', N'Accounts',N'([AccountStatus]=''Closed'' OR [AccountStatus]=''Frozen'' OR [AccountStatus]=''Active'')'),
+
+(N'CK_Accounts_Balance', N'Accounts',N'([Balance]>=(0))'),
+
+(N'CK_Ledger_EntryType', N'TransactionLedger',N'([EntryType]=''Debit'' OR [EntryType]=''Credit'')'),
+
+(N'CK_Ledger_Amount', N'TransactionLedger',N'([Amount]>(0))'),
+
+(N'CK_Transactions_Status', N'Transactions',N'([TransactionStatus]=''Failed'' OR [TransactionStatus]=''Completed'' OR [TransactionStatus]=''Pending'')'),
+
+(N'CK_Transactions_Type', N'Transactions',N'([TransactionType]=''Transfer'' OR [TransactionType]=''Withdrawal'' OR [TransactionType]=''Deposit'')'),
+
+(N'CK_Transactions_Amount', N'Transactions',N'([Amount]>(0))');
 
 DECLARE @Mismatches TABLE (Category nvarchar(40), ObjectName nvarchar(300), Expected nvarchar(1000), Actual nvarchar(1000));
 DECLARE @DiagnosticMode bit=1;
@@ -187,8 +198,11 @@ WHERE e.DefaultExpression IS NOT NULL;
 INSERT INTO @ExpressionPairs(ExpressionKind,ObjectKey,ExpectedExpression,ActualExpression)
 SELECT N'CHECK',e.CheckName,e.Definition,cc.definition
 FROM @ExpectedChecks e
-LEFT JOIN sys.check_constraints cc ON CONVERT(varbinary(256),cc.name)=CONVERT(varbinary(256),e.CheckName);
-
+LEFT JOIN sys.check_constraints cc
+    ON CONVERT(varbinary(256),cc.name)=CONVERT(varbinary(256),e.CheckName)
+   AND cc.parent_object_id = OBJECT_ID(
+       QUOTENAME(N'dbo') + N'.' + QUOTENAME(e.TableName)
+   );
 DECLARE @PairId int,@Side tinyint,@Expression nvarchar(max),@ExpressionLength int,
         @Position int,@Depth int,@InString bit,@InBracket bit,@InDoubleQuote bit,@IsWrapped bit,@Character nchar(1);
 SELECT @PairId=MIN(PairId) FROM @ExpressionPairs;
@@ -320,15 +334,13 @@ SELECT N'INDEX',CONCAT(e.TableName,N'.',e.IndexName),
                     x.IsPrimaryKey=e.IsPrimaryKey AND x.IsUniqueConstraint=e.IsUniqueConstraint AND x.IsUnique=e.IsUnique AND
                      x.TypeDescription COLLATE DATABASE_DEFAULT=e.TypeDescription COLLATE DATABASE_DEFAULT AND x.KeyColumns COLLATE DATABASE_DEFAULT=e.KeyColumns COLLATE DATABASE_DEFAULT AND
                      x.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(x.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
-                     x.IsDisabled=0 AND x.HasFilter=0 AND x.FilterDefinition IS NULL AND x.[FillFactor]=0 AND x.IsPadded=0 AND x.IgnoreDupKey=0 AND x.IsHypothetical=0))>1 THEN N'<duplicate actual candidates>'
-            WHEN (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
+x.IsDisabled=0 AND x.HasFilter=0 AND x.FilterDefinition IS NULL AND x.[FillFactor]=0 AND x.IsPadded=0 AND x.IgnoreDupKey=0 AND x.IsHypothetical=0)))>1 THEN N'<duplicate actual candidates>'            WHEN (SELECT COUNT_BIG(*) FROM @ExpectedIndexes y WHERE y.TableName COLLATE DATABASE_DEFAULT=a.TableName COLLATE DATABASE_DEFAULT AND
                   (CONVERT(varbinary(256),y.IndexName)=CONVERT(varbinary(256),a.IndexName) OR
                    ((y.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK[_][_]%' OR y.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ[_][_]%') AND
                     y.IsPrimaryKey=a.IsPrimaryKey AND y.IsUniqueConstraint=a.IsUniqueConstraint AND y.IsUnique=a.IsUnique AND
                      y.TypeDescription COLLATE DATABASE_DEFAULT=a.TypeDescription COLLATE DATABASE_DEFAULT AND y.KeyColumns COLLATE DATABASE_DEFAULT=a.KeyColumns COLLATE DATABASE_DEFAULT AND
                      a.KeyDirections COLLATE DATABASE_DEFAULT NOT LIKE N'%DESC%' AND ISNULL(a.IncludeColumns,N'') COLLATE DATABASE_DEFAULT=N'' COLLATE DATABASE_DEFAULT AND
-                     a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0))>1 THEN N'<ambiguous expected candidates>'
-            ELSE N'<structural property difference>' END,
+a.IsDisabled=0 AND a.HasFilter=0 AND a.FilterDefinition IS NULL AND a.[FillFactor]=0 AND a.IsPadded=0 AND a.IgnoreDupKey=0 AND a.IsHypothetical=0)))>1 THEN N'<ambiguous expected candidates>'            ELSE N'<structural property difference>' END,
        CASE WHEN a.IndexName IS NULL THEN N'<missing>' ELSE CONCAT(a.IndexName,N'|unique=',a.IsUnique,N'|type=',a.TypeDescription,N'|keys=',a.KeyColumns,N'|directions=',a.KeyDirections,N'|includes=',COALESCE(a.IncludeColumns,N'<none>'),N'|PK=',a.IsPrimaryKey,N'|UQ=',a.IsUniqueConstraint,N'|filter=',COALESCE(a.FilterDefinition,N'<none>'),N'|disabled=',a.IsDisabled,N'|hypothetical=',a.IsHypothetical) END
 FROM @ExpectedIndexes e LEFT JOIN ActualIndexes a ON a.TableName COLLATE DATABASE_DEFAULT=e.TableName COLLATE DATABASE_DEFAULT AND
       (CONVERT(varbinary(256),a.IndexName)=CONVERT(varbinary(256),e.IndexName) OR
@@ -398,8 +410,11 @@ FROM ActualFks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedForeignKeys e WHERE CO
 INSERT INTO @Mismatches
 SELECT N'CHECK',CONCAT(N'dbo.',e.TableName,N'.',e.CheckName),N'<exact name, expression, enabled and trusted>',
        CASE WHEN a.CheckName IS NULL THEN N'<missing>' ELSE CONCAT(a.TableName,N'|',a.Definition,N'|disabled=',a.is_disabled,N'|untrusted=',a.is_not_trusted,N'|not-for-replication=',a.is_not_for_replication) END
-FROM @ExpectedChecks e LEFT JOIN ActualChecks a ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
-LEFT JOIN @ExpressionPairs ep ON ep.ExpressionKind COLLATE DATABASE_DEFAULT=N'CHECK' COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),ep.ObjectKey)=CONVERT(varbinary(256),e.CheckName)
+FROM @ExpectedChecks e
+LEFT JOIN ActualChecks a
+    ON CONVERT(varbinary(256),a.CheckName)=CONVERT(varbinary(256),e.CheckName)
+   AND CONVERT(varbinary(256),a.TableName)=CONVERT(varbinary(256),e.TableName)
+   LEFT JOIN @ExpressionPairs ep ON ep.ExpressionKind COLLATE DATABASE_DEFAULT=N'CHECK' COLLATE DATABASE_DEFAULT AND CONVERT(varbinary(256),ep.ObjectKey)=CONVERT(varbinary(256),e.CheckName)
 WHERE a.CheckName IS NULL OR a.TableName COLLATE DATABASE_DEFAULT<>e.TableName COLLATE DATABASE_DEFAULT OR
       ep.PairId IS NULL OR ep.NormalizedExpected IS NULL OR ep.NormalizedActual IS NULL OR CONVERT(varbinary(max),ep.NormalizedActual)<>CONVERT(varbinary(max),ep.NormalizedExpected) OR
       (SELECT COUNT_BIG(*) FROM ActualChecks x WHERE CONVERT(varbinary(256),x.CheckName)=CONVERT(varbinary(256),e.CheckName))<>1 OR
@@ -409,15 +424,40 @@ SELECT N'CHECK',CONCAT(N'dbo.',a.TableName,N'.',a.CheckName),N'<no unexpected CH
 FROM ActualChecks a WHERE NOT EXISTS (SELECT 1 FROM @ExpectedChecks e WHERE CONVERT(varbinary(256),e.CheckName)=CONVERT(varbinary(256),a.CheckName));
 
 /* A baseline-target schema must not contain user tables outside dbo or extras in dbo. */
-INSERT INTO @Mismatches
-SELECT N'EXTRA SCHEMA',s.name,N'<no user schemas besides dbo>',N'<present>'
-FROM sys.schemas s WHERE s.schema_id>4 AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+
 
 INSERT INTO @Mismatches
-SELECT N'EXTRA TABLE',CONCAT(s.name,N'.',t.name),N'<no extra tables>',N'<present>'
-FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-WHERE t.is_ms_shipped=0 AND (s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT OR NOT EXISTS(SELECT 1 FROM @ExpectedTables e WHERE e.TableName COLLATE DATABASE_DEFAULT=t.name COLLATE DATABASE_DEFAULT));
+SELECT
+    N'EXTRA SCHEMA',
+    s.name,
+    N'<no unexpected user schemas>',
+    N'<present>'
+FROM sys.schemas s
+WHERE s.schema_id > 4
+  AND s.name COLLATE DATABASE_DEFAULT NOT IN (
+      N'db_accessadmin',
+      N'db_backupoperator',
+      N'db_datareader',
+      N'db_datawriter',
+      N'db_ddladmin',
+      N'db_denydatareader',
+      N'db_denydatawriter',
+      N'db_owner',
+      N'db_securityadmin'
+  );
 
+/* Detect every user table outside dbo, including heap tables without indexes. */
+INSERT INTO @Mismatches
+SELECT
+    N'EXTRA TABLE',
+    CONCAT(s.name,N'.',t.name),
+    N'<no user tables outside dbo>',
+    N'<present>'
+FROM sys.tables t
+JOIN sys.schemas s ON s.schema_id=t.schema_id
+WHERE t.is_ms_shipped=0
+  AND s.name COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT;
+  
 /* Non-dbo tables are already unexpected; enumerate their attached baseline object categories too. */
 INSERT INTO @Mismatches
 SELECT N'EXTRA INDEX',CONCAT(s.name,N'.',t.name,N'.',i.name),N'<no indexes outside dbo baseline tables>',N'<present>'

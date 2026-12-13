@@ -32,7 +32,8 @@ const handleError = (res, error, operation) => {
 // =====================================
 const depositController = async (req, res) => {
     try {
-        const { accountId, amount, description } = req.body;
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const { accountId, amount, description } = body;
 
         if (
             accountId === undefined ||
@@ -75,7 +76,8 @@ const depositController = async (req, res) => {
 // =====================================
 const withdrawController = async (req, res) => {
     try {
-        const { accountId, amount, description } = req.body;
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const { accountId, amount, description } = body;
 
         if (
             accountId === undefined ||
@@ -123,7 +125,7 @@ const transferController = async (req, res) => {
             toAccountId,
             amount,
             description
-        } = req.body;
+        } = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
 
         if (
             fromAccountId === undefined ||

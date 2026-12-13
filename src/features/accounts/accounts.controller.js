@@ -102,8 +102,9 @@ const getMyAccounts = async (req, res) => {
 // =====================================
 const createAccount = async (req, res) => {
     try {
-        const { AccountTypeID } = req.body;
-        const targetUserID = req.body.UserID;
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const { AccountTypeID } = body;
+        const targetUserID = body.UserID;
 
         if (targetUserID !== undefined && !isValidPositiveInteger(Number(targetUserID))) {
             return res.status(400).json({
@@ -144,7 +145,8 @@ const createAccount = async (req, res) => {
 // =====================================
 const updateAccount = async (req, res) => {
     try {
-        const { AccountTypeID } = req.body;
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const { AccountTypeID } = body;
 
         if (!isValidPositiveInteger(AccountTypeID)) {
             return res.status(400).json({
