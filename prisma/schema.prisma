@@ -103,7 +103,7 @@ model RolePermissions {
 model Roles {
   RoleID          Int               @id(map: "PK__Roles__8AFACE3AF4628159") @default(autoincrement())
   // Uniqueness for non-NULL keys is enforced by the SQL Server filtered index in a migration.
-  RoleKey         String?            @db.NVarChar(20)
+  RoleKey         String?           @db.NVarChar(20)
   RoleName        String            @unique(map: "UQ__Roles__8A2B616099ACB423") @db.NVarChar(30)
   RolePermissions RolePermissions[]
   Users           Users[]
