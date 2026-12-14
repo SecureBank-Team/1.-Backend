@@ -136,22 +136,23 @@ model Transactions {
 }
 
 model Users {
-  UserID        Int             @id(map: "PK__Users__1788CCACBE5F6378") @default(autoincrement())
-  FullName      String          @db.NVarChar(100)
-  Email         String          @unique(map: "UQ__Users__A9D10534DB5DB19E") @db.NVarChar(150)
-  PasswordHash  String          @db.NVarChar(255)
-  Phone         String?         @db.NVarChar(20)
-  RoleID        Int
-  IsActive      Boolean         @default(true, map: "DF__Users__IsActive__7B5B524B")
-  CreatedAt     DateTime        @default(dbgenerated("sysdatetime()"), map: "DF__Users__CreatedAt__7C4F7684")
-  Accounts      Accounts[]
-  AuditLogs     AuditLogs[]
-  Beneficiaries Beneficiaries[]
-  Employees     Employees?
-  LoginAttempts LoginAttempts[]
-  Notifications Notifications[]
-  RefreshTokens RefreshTokens[]
-  Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
+  UserID              Int                   @id(map: "PK__Users__1788CCACBE5F6378") @default(autoincrement())
+  FullName            String                @db.NVarChar(100)
+  Email               String                @unique(map: "UQ__Users__A9D10534DB5DB19E") @db.NVarChar(150)
+  PasswordHash        String                @db.NVarChar(255)
+  Phone               String?               @db.NVarChar(20)
+  RoleID              Int
+  IsActive            Boolean               @default(true, map: "DF__Users__IsActive__7B5B524B")
+  CreatedAt           DateTime              @default(dbgenerated("sysdatetime()"), map: "DF__Users__CreatedAt__7C4F7684")
+  Accounts            Accounts[]
+  AuditLogs           AuditLogs[]
+  Beneficiaries       Beneficiaries[]
+  Employees           Employees?
+  LoginAttempts       LoginAttempts[]
+  Notifications       Notifications[]
+  RefreshTokens       RefreshTokens[]
+  PasswordResetTokens PasswordResetTokens[]
+  Roles               Roles                 @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
 }
 
 model RefreshTokens {
@@ -162,6 +163,19 @@ model RefreshTokens {
   CreatedAt           DateTime  @default(dbgenerated("sysdatetime()"))
   RevokedAt           DateTime?
   ReplacedByTokenHash String?   @db.VarChar(64)
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([UserID])
+}
+
+model PasswordResetTokens {
+  PasswordResetTokenID BigInt    @id @default(autoincrement())
+  UserID               Int
+  TokenHash            String    @unique @db.VarChar(64)
+  ExpiresAt            DateTime
+  UsedAt               DateTime?
+  CreatedAt            DateTime  @default(dbgenerated("sysdatetime()"))
 
   Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
 
