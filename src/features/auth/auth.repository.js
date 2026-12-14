@@ -21,11 +21,14 @@ const findUserById = async (userId) => {
     });
 };
 
-// Resolve role names for registration without assuming database RoleID values.
+// =====================================
+// Resolve Role Names
+// =====================================
 const findRolesByNormalizedName = async (roleName) => {
     const normalizedName = typeof roleName === "string"
         ? roleName.trim().toLowerCase()
         : "";
+
     if (!normalizedName) return [];
 
     const roles = await prisma.roles.findMany({
@@ -42,9 +45,9 @@ const findRolesByNormalizedName = async (roleName) => {
     );
 };
 
-// Current role and permissions are resolved from database relations on every
-// authenticated request. RoleKey requires the separately approved schema/client
-// migration; query failures intentionally propagate so auth middleware fails closed.
+// =====================================
+// Find Authenticated Principal
+// =====================================
 const findAuthenticatedPrincipalByUserId = async (userId) => {
     const user = await prisma.users.findUnique({
         where: { UserID: Number(userId) },
@@ -71,12 +74,12 @@ const findAuthenticatedPrincipalByUserId = async (userId) => {
 
     if (!user) return null;
 
-    // Detect duplicate exact canonical keys rather than selecting one. RoleKey
-    // values are never normalized as part of authorization principal resolution.
     const roles = await prisma.roles.findMany({
         select: { RoleKey: true }
     });
+
     const roleKey = user.Roles?.RoleKey;
+
     const matchingRoleCount = typeof roleKey === "string"
         ? roles.filter((role) => role.RoleKey === roleKey).length
         : 0;
@@ -114,7 +117,7 @@ const findRefreshTokenByHash = async (tokenHash) => {
 };
 
 // =====================================
-// Revoke Refresh Token
+// Revoke One Refresh Token
 // =====================================
 const revokeRefreshToken = async (tokenHash, userId) => {
     return await prisma.refreshTokens.updateMany({
@@ -169,6 +172,151 @@ const rotateRefreshToken = async (
 };
 
 // =====================================
+// Update Password And Revoke Sessions
+// =====================================
+const updatePasswordAndRevokeRefreshTokens = async (
+    userId,
+    passwordHash
+) => {
+    return await prisma.$transaction(async (tx) => {
+        const now = new Date();
+
+        const user = await tx.users.update({
+            where: {
+                UserID: Number(userId)
+            },
+            data: {
+                PasswordHash: passwordHash
+            },
+            select: {
+                UserID: true
+            }
+        });
+
+        await tx.refreshTokens.updateMany({
+            where: {
+                UserID: Number(userId),
+                RevokedAt: null
+            },
+            data: {
+                RevokedAt: now
+            }
+        });
+
+        return user;
+    });
+};
+
+// =====================================
+// Create Password Reset Token
+// Invalidates previous unused tokens
+// =====================================
+const createPasswordResetToken = async (data) => {
+    return await prisma.$transaction(async (tx) => {
+        const now = new Date();
+
+        await tx.passwordResetTokens.updateMany({
+            where: {
+                UserID: Number(data.UserID),
+                UsedAt: null
+            },
+            data: {
+                UsedAt: now
+            }
+        });
+
+        return await tx.passwordResetTokens.create({
+            data
+        });
+    });
+};
+
+// =====================================
+// Find Password Reset Token By Hash
+// =====================================
+const findPasswordResetTokenByHash = async (tokenHash) => {
+    return await prisma.passwordResetTokens.findUnique({
+        where: {
+            TokenHash: tokenHash
+        }
+    });
+};
+
+// =====================================
+// Reset Password And Consume Token
+// Atomic transaction
+// =====================================
+const resetPasswordAndConsumeToken = async (
+    tokenHash,
+    passwordHash
+) => {
+    return await prisma.$transaction(async (tx) => {
+        const now = new Date();
+
+        const tokenResult = await tx.passwordResetTokens.updateMany({
+            where: {
+                TokenHash: tokenHash,
+                UsedAt: null,
+                ExpiresAt: {
+                    gt: now
+                }
+            },
+            data: {
+                UsedAt: now
+            }
+        });
+
+        if (tokenResult.count !== 1) {
+            const error = new Error(
+                "Password reset token is invalid, expired or already used"
+            );
+
+            error.code = "PASSWORD_RESET_TOKEN_REJECTED";
+            throw error;
+        }
+
+        const token = await tx.passwordResetTokens.findUnique({
+            where: {
+                TokenHash: tokenHash
+            },
+            select: {
+                UserID: true
+            }
+        });
+
+        if (!token) {
+            const error = new Error("Password reset token not found");
+            error.code = "PASSWORD_RESET_TOKEN_REJECTED";
+            throw error;
+        }
+
+        const user = await tx.users.update({
+            where: {
+                UserID: token.UserID
+            },
+            data: {
+                PasswordHash: passwordHash
+            },
+            select: {
+                UserID: true
+            }
+        });
+
+        await tx.refreshTokens.updateMany({
+            where: {
+                UserID: token.UserID,
+                RevokedAt: null
+            },
+            data: {
+                RevokedAt: now
+            }
+        });
+
+        return user;
+    });
+};
+
+// =====================================
 // Count Failed Login Attempts
 // =====================================
 const countFailedLoginAttempts = async (email, since) => {
@@ -215,15 +363,25 @@ const createLoginAttempt = async ({
     });
 };
 
+// =====================================
+// Repository Exports
+// =====================================
 return {
     findUserByEmail,
     findUserById,
     findRolesByNormalizedName,
     findAuthenticatedPrincipalByUserId,
+
     createRefreshToken,
     findRefreshTokenByHash,
     revokeRefreshToken,
     rotateRefreshToken,
+
+    updatePasswordAndRevokeRefreshTokens,
+    createPasswordResetToken,
+    findPasswordResetTokenByHash,
+    resetPasswordAndConsumeToken,
+
     countFailedLoginAttempts,
     findLatestFailedLoginAttempt,
     createLoginAttempt
