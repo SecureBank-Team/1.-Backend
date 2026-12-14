@@ -1,5 +1,11 @@
 
 const authService = require("./auth.service");
+const {
+    createCsrfToken,
+    readRefreshCookie,
+    setAuthCookies,
+    clearAuthCookies
+} = require("./auth.cookies");
 
 // =====================================
 // Common Error Handler
@@ -54,11 +60,17 @@ const login = async (req, res) => {
             Password
         });
 
+        // The refresh token leaves in an httpOnly cookie and never in the body, so
+        // a script running on the page cannot read the long-lived credential.
+        const csrfToken = createCsrfToken();
+
+        setAuthCookies(res, { refreshToken: result.refreshToken, csrfToken });
+
         return res.status(200).json({
             success: true,
             message: "Login successful",
             accessToken: result.accessToken,
-            refreshToken: result.refreshToken,
+            csrfToken,
             user: result.user
         });
 
@@ -76,17 +88,31 @@ const login = async (req, res) => {
 // =====================================
 const refreshToken = async (req, res) => {
     try {
-        const { refreshToken } = req.body || {};
+        const presentedToken = readRefreshCookie(req);
+
+        if (!presentedToken) {
+            clearAuthCookies(res);
+
+            return res.status(401).json({
+                success: false,
+                message: "Refresh token cookie is missing"
+            });
+        }
 
         const result = await authService.refreshAccessToken(
-            refreshToken
+            presentedToken
         );
+
+        // Every rotation issues a new CSRF token alongside the new refresh token.
+        const csrfToken = createCsrfToken();
+
+        setAuthCookies(res, { refreshToken: result.refreshToken, csrfToken });
 
         return res.status(200).json({
             success: true,
             message: "Tokens refreshed successfully",
             accessToken: result.accessToken,
-            refreshToken: result.refreshToken
+            csrfToken
         });
 
     } catch (error) {
@@ -103,9 +129,66 @@ const refreshToken = async (req, res) => {
 // =====================================
 const logout = async (req, res) => {
     try {
-        const { refreshToken } = req.body || {};
+        const presentedToken = readRefreshCookie(req);
 
-        const result = await authService.logout(refreshToken);
+        // Logging out without a session is already the desired end state.
+        if (!presentedToken) {
+            clearAuthCookies(res);
+
+            return res.status(200).json({
+                success: true,
+                message: "No session cookie to revoke"
+            });
+        }
+
+        const result = await authService.logout(presentedToken);
+
+        clearAuthCookies(res);
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        // A stale or already revoked cookie must not survive a failed logout.
+        clearAuthCookies(res);
+
+        return handleError(
+            res,
+            error,
+            "Logout failed"
+        );
+    }
+};
+
+// =====================================
+// Issue CSRF Token
+// =====================================
+// A page reload loses the CSRF token it was given at login, so the client asks for
+// a fresh one before its first refresh. Issuing it also sets the matching cookie.
+const issueCsrfToken = (req, res) => {
+    const csrfToken = createCsrfToken();
+
+    setAuthCookies(res, { csrfToken });
+
+    return res.status(200).json({
+        success: true,
+        csrfToken
+    });
+};
+
+// =====================================
+// Change Password
+// =====================================
+const changePassword = async (req, res) => {
+    try {
+        const { CurrentPassword, NewPassword } = req.body || {};
+
+        const result = await authService.changePassword(
+            req.user,
+            { CurrentPassword, NewPassword }
+        );
 
         return res.status(200).json({
             success: true,
@@ -116,7 +199,56 @@ const logout = async (req, res) => {
         return handleError(
             res,
             error,
-            "Logout failed"
+            "Password change failed"
+        );
+    }
+};
+
+// =====================================
+// Request Password Reset
+// =====================================
+const requestPasswordReset = async (req, res) => {
+    try {
+        const { Email } = req.body || {};
+
+        const result = await authService.requestPasswordReset({ Email });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        return handleError(
+            res,
+            error,
+            "Password reset request failed"
+        );
+    }
+};
+
+// =====================================
+// Reset Password
+// =====================================
+const resetPassword = async (req, res) => {
+    try {
+        const { Token, NewPassword } = req.body || {};
+
+        const result = await authService.resetPassword({
+            Token,
+            NewPassword
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+
+    } catch (error) {
+        return handleError(
+            res,
+            error,
+            "Password reset failed"
         );
     }
 };
@@ -128,5 +260,9 @@ module.exports = {
     register,
     login,
     refreshToken,
-    logout
+    logout,
+    issueCsrfToken,
+    changePassword,
+    requestPasswordReset,
+    resetPassword
 };

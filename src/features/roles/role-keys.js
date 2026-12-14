@@ -4,6 +4,17 @@ const ROLE_KEYS = Object.freeze({
     AUDITOR: "AUDITOR"
 });
 
+// The database keeps an EMPLOYEE role: the RoleKey migration seeds its seven
+// permissions, preserves existing assignments, and the preflight requires
+// exactly one. The application deliberately does not authenticate or authorize
+// employees - no operation is granted to EMPLOYEE and login rejects it as an
+// unsupported principal. Listing it here makes that retirement explicit instead
+// of leaving it to look like an omission, and keeps it out of ROLE_KEYS, which
+// is the set of roles the application accepts.
+const RETIRED_ROLE_KEYS = Object.freeze({
+    EMPLOYEE: "EMPLOYEE"
+});
+
 const AUDITOR_ALLOWED_PERMISSIONS = Object.freeze([
     "ViewAccounts",
     "ViewTransactions",
@@ -41,6 +52,7 @@ const CUSTOMER_DEFAULT_PERMISSIONS = Object.freeze([
 
 module.exports = {
     ROLE_KEYS,
+    RETIRED_ROLE_KEYS,
     AUDITOR_ALLOWED_PERMISSIONS,
     AUDITOR_READ_OPERATIONS,
     ADMIN_ONLY_OPERATIONS,

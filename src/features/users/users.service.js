@@ -4,9 +4,23 @@ const rolesRepository = require("../roles/roles.repository");
 const bcrypt = require("bcrypt");
 const { assertAccess } = require("../roles/authorization.guard");
 const { ROLE_KEYS } = require("../roles/role-keys");
+const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 
 const checkOperation = (principal, operation, action) =>
     assertAccess(principal, { operation, action, permission: "ManageUsers" });
+
+// Audit details describe which fields moved, never the values themselves.
+const describeUserChanges = (existingUser, updateData) => {
+    const fields = Object.keys(updateData).sort();
+    const roleChange = updateData.RoleID !== undefined
+        ? ` RoleID ${existingUser.RoleID} -> ${updateData.RoleID}.`
+        : "";
+    const statusChange = updateData.IsActive !== undefined
+        ? ` IsActive ${existingUser.IsActive} -> ${updateData.IsActive}.`
+        : "";
+
+    return `Changed ${fields.join(", ")}.${roleChange}${statusChange}`;
+};
 
 // =====================================
 // Helper: Create Error
@@ -15,6 +29,26 @@ const createError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
     return error;
+};
+
+// One pattern for create and update, so an address that would be rejected on
+// creation cannot be slipped in through an update. The length bound matches
+// Users.Email NVARCHAR(150); a longer value would only fail at the database.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_MAX_LENGTH = 150;
+
+const normalizeEmail = (value) => {
+    if (typeof value !== "string") {
+        throw createError("Invalid email", 400);
+    }
+
+    const email = value.trim().toLowerCase();
+
+    if (email.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(email)) {
+        throw createError("Invalid email", 400);
+    }
+
+    return email;
 };
 
 // =====================================
@@ -47,10 +81,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
         throw createError("Phone cannot exceed 20 characters", 400);
     }
 
-    const cleanEmail = Email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        throw createError("Invalid email format", 400);
-    }
+    const cleanEmail = normalizeEmail(Email);
 
     const existingUser =
         await usersRepository.findUserByEmail(cleanEmail);
@@ -73,7 +104,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     const passwordHash = await bcrypt.hash(Password, 12);
 
     try {
-        return await usersRepository.createUser({
+        const createdUser = await usersRepository.createUser({
             FullName: FullName.trim(),
             Email: cleanEmail,
             PasswordHash: passwordHash,
@@ -81,6 +112,16 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
             RoleID: customerRole.RoleID,
             IsActive: true
         });
+
+        await writeAuditLogSafely({
+            userId: principal.UserID,
+            actionType: AUDIT_ACTIONS.USER_CREATED,
+            tableName: "Users",
+            recordId: createdUser.UserID,
+            details: `Created user with role ${customerRole.RoleKey || ROLE_KEYS.CUSTOMER}`
+        });
+
+        return createdUser;
 
     } catch (error) {
         if (error.code === "P2002") {
@@ -247,10 +288,7 @@ const updateUser = async (id, data, requester) => {
             throw createError("Invalid email", 400);
         }
 
-        const cleanEmail = Email.trim().toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-            throw createError("Invalid email format", 400);
-        }
+        const cleanEmail = normalizeEmail(Email);
 
         const userWithEmail =
             await usersRepository.findUserByEmail(cleanEmail);
@@ -320,7 +358,17 @@ const updateUser = async (id, data, requester) => {
     }
 
     try {
-        return await usersRepository.updateUser(id, updateData);
+        const updatedUser = await usersRepository.updateUser(id, updateData);
+
+        await writeAuditLogSafely({
+            userId: requester.UserID,
+            actionType: AUDIT_ACTIONS.USER_UPDATED,
+            tableName: "Users",
+            recordId: updatedUser.UserID,
+            details: describeUserChanges(existingUser, updateData)
+        });
+
+        return updatedUser;
 
     } catch (error) {
 
@@ -372,6 +420,15 @@ const deleteUser = async (id, requester) => {
     try {
         const deactivated = await usersRepository.deactivateUser(id);
         if (!deactivated) throw createError("User is already inactive", 409);
+
+        await writeAuditLogSafely({
+            userId: requester.UserID,
+            actionType: AUDIT_ACTIONS.USER_DEACTIVATED,
+            tableName: "Users",
+            recordId: id,
+            details: `Deactivated user with role ${existingUser.Roles?.RoleKey || "UNKNOWN"}`
+        });
+
         return deactivated;
 
     } catch (error) {

@@ -4,6 +4,7 @@ const cors = require("cors");
 require("dotenv").config();
 
 const prisma = require("./config/prisma");
+const { requestContextMiddleware, logRequestError } = require("./src/utils/request-context");
 
 const usersRoutes = require("./src/features/users/users.routes");
 const authRoutes = require("./src/features/auth/auth.routes");
@@ -24,10 +25,41 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 
 app.disable("x-powered-by");
 
+// The app runs behind exactly one proxy hop (the Vercel edge). Trusting that
+// single hop makes req.ip the client address instead of the proxy address, which
+// is what the audit log and the login rate limiter key on. X-Forwarded-For is
+// only honoured for that one hop, so a client cannot spoof its own address.
+app.set("trust proxy", 1);
+
+// Security headers for a JSON API. Kept as explicit headers rather than the
+// helmet dependency so the dependency graph and lockfile stay unchanged; this is
+// the same header set helmet applies, minus a document CSP, because this service
+// never returns HTML.
+app.use((req, res, next) => {
+    res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    // Account data must never be stored by a browser or an intermediary cache.
+    res.setHeader("Cache-Control", "no-store");
+    return next();
+});
+
+// Per-request context (client IP) used by audit logging.
+app.use(requestContextMiddleware);
+
+// The refresh token travels in an httpOnly cookie, so the browser only sends it
+// cross-origin when the response allows credentials. X-CSRF-Token is the header
+// that proves a refresh came from our own page rather than another site.
 app.use(cors({
     origin: process.env.FRONTEND_URL || false,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"]
+    allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+    credentials: true
 }));
 
 app.use(express.json({ limit: "10kb" }));
@@ -57,7 +89,7 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-    console.error("Server Error:", error.message);
+    logRequestError("Server Error", error);
 
     if (res.headersSent) {
         return next(error);

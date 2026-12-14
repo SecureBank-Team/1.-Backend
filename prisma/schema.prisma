@@ -69,6 +69,8 @@ model LoginAttempts {
   IsSuccessful Boolean
   AttemptTime  DateTime @default(dbgenerated("sysdatetime()"), map: "DF__LoginAtte__Attem__72C60C4A")
   Users        Users?   @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_LoginAttempts_Users")
+
+  @@index([Email, IsSuccessful, AttemptTime(sort: Desc)], map: "IX_LoginAttempts_Email_IsSuccessful_AttemptTime")
 }
 
 model Notifications {
@@ -130,6 +132,9 @@ model Transactions {
   Description                                   String?             @db.NVarChar(255)
   CreatedAt                                     DateTime            @default(dbgenerated("sysdatetime()"), map: "DF__Transacti__Creat__797309D9")
   ReferenceNumber                               String              @unique(map: "IX_Transactions_ReferenceNumber") @default(dbgenerated("newid()"), map: "DF__Transacti__Refer__7A672E12") @db.UniqueIdentifier
+  // "<UserId>:<client key>" for retried money requests. Uniqueness for non-NULL
+  // values is enforced by the filtered index in a migration.
+  IdempotencyKey                                String?             @db.VarChar(96)
   TransactionLedger                             TransactionLedger[]
   Accounts_Transactions_FromAccountIDToAccounts Accounts?           @relation("Transactions_FromAccountIDToAccounts", fields: [FromAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_FromAccount")
   Accounts_Transactions_ToAccountIDToAccounts   Accounts?           @relation("Transactions_ToAccountIDToAccounts", fields: [ToAccountID], references: [AccountID], onDelete: NoAction, onUpdate: NoAction, map: "FK_Transactions_ToAccount")
@@ -151,6 +156,8 @@ model Users {
   LoginAttempts LoginAttempts[]
   Notifications Notifications[]
   RefreshTokens RefreshTokens[]
+  PasswordResetTokens PasswordResetTokens[]
+  DailyOutflowCounters DailyOutflowCounters[]
   Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
 }
 
@@ -166,4 +173,34 @@ model RefreshTokens {
   Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([UserID])
+}
+
+// Object names are mapped to the ones the password reset migration creates, so
+// the schema and the migration describe the same database and `migrate diff`
+// reports no renames.
+model PasswordResetTokens {
+  ResetTokenID BigInt    @id(map: "PK_PasswordResetTokens") @default(autoincrement())
+  UserID       Int
+  TokenHash    String    @unique(map: "UQ_PasswordResetTokens_TokenHash") @db.VarChar(64)
+  ExpiresAt    DateTime
+  CreatedAt    DateTime  @default(dbgenerated("sysdatetime()"), map: "DF_PasswordResetTokens_CreatedAt")
+  UsedAt       DateTime?
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_PasswordResetTokens_Users")
+
+  @@index([UserID], map: "IX_PasswordResetTokens_UserID")
+}
+
+// One row per customer per UTC day. The daily outflow limit is reserved with a
+// single conditional UPDATE against this row, so concurrent requests cannot both
+// read the same total and both pass.
+model DailyOutflowCounters {
+  UserID      Int
+  OutflowDate DateTime @db.Date
+  TotalAmount Decimal  @default(0, map: "DF_DailyOutflowCounters_TotalAmount") @db.Decimal(19, 4)
+  UpdatedAt   DateTime @default(dbgenerated("sysdatetime()"), map: "DF_DailyOutflowCounters_UpdatedAt")
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_DailyOutflowCounters_Users")
+
+  @@id([UserID, OutflowDate], map: "PK_DailyOutflowCounters")
 }

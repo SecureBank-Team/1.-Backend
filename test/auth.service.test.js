@@ -17,7 +17,7 @@ const user = {
 };
 
 const makeHarness = (overrides = {}) => {
-    const calls = { createdUsers: [], createdRefreshTokens: [], rotations: [], revocations: [] };
+    const calls = { createdUsers: [], createdRefreshTokens: [], rotations: [], revocations: [], familyRevocations: [] };
     const prisma = {
         users: {
             create: async ({ data, select }) => {
@@ -45,6 +45,10 @@ const makeHarness = (overrides = {}) => {
         revokeRefreshToken: async (hash, userId) => {
             calls.revocations.push({ hash, userId });
             return { count: 1 };
+        },
+        revokeAllRefreshTokensForUser: async (userId) => {
+            calls.familyRevocations.push(userId);
+            return { count: 2 };
         },
         createLoginAttempt: async () => {},
         ...overrides.authRepository
@@ -238,6 +242,7 @@ test("refresh rejects invalid, expired, revoked, mismatched, and rejected-rotati
         }
     });
     await assert.rejects(rejected.service.refreshAccessToken(refresh), { statusCode: 401 });
+    assert.deepEqual(rejected.calls.familyRevocations, [user.UserID]);
 });
 
 test("logout verifies the refresh token and revokes its stored hash", async () => {

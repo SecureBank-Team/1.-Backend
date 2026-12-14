@@ -8,6 +8,7 @@ const {
 } = require("./transactions.service");
 
 const { serializeData } = require("../../utils/serialize");
+const { logRequestError } = require("../../utils/request-context");
 
 // =====================================
 // Helper: Handle Controller Errors
@@ -16,7 +17,7 @@ const handleError = (res, error, operation) => {
     const statusCode = error.statusCode || 500;
 
     if (statusCode === 500) {
-        console.error(`${operation} Error:`, error);
+        logRequestError(`${operation} Error`, error);
     }
 
     return res.status(statusCode).json({
@@ -57,7 +58,8 @@ const depositController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(201).json({
@@ -101,7 +103,8 @@ const withdrawController = async (req, res) => {
             accountId,
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(200).json({
@@ -122,6 +125,7 @@ const transferController = async (req, res) => {
     try {
         const {
             fromAccountId,
+            toAccountNumber,
             toAccountId,
             amount,
             description
@@ -138,14 +142,23 @@ const transferController = async (req, res) => {
             });
         }
 
+        // Internal account IDs are no longer accepted as a transfer target:
+        // customers address the recipient by account number.
+        if (toAccountId !== undefined && toAccountNumber === undefined) {
+            return res.status(400).json({
+                success: false,
+                message: "toAccountId is not accepted; send toAccountNumber instead"
+            });
+        }
+
         if (
-            toAccountId === undefined ||
-            toAccountId === null ||
-            !/^[1-9]\d*$/.test(String(toAccountId))
+            toAccountNumber === undefined ||
+            toAccountNumber === null ||
+            !/^\d{1,20}$/.test(String(toAccountNumber).trim())
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Valid receiver account ID is required"
+                message: "Valid receiver account number is required"
             });
         }
 
@@ -158,10 +171,11 @@ const transferController = async (req, res) => {
 
         const result = await transfer(
             fromAccountId,
-            toAccountId,
+            String(toAccountNumber).trim(),
             amount,
             description,
-            req.user
+            req.user,
+            req.get("Idempotency-Key")
         );
 
         return res.status(200).json({
