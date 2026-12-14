@@ -232,6 +232,49 @@ const findLatestFailedLoginAttempt = async (email) => {
 };
 
 // =====================================
+// Login Attempt Retention
+// =====================================
+// dbo.LoginAttempts grows with every login attempt and nothing removed old
+// rows, so the lockout query's scan got slower for every user as the table
+// grew. Retention keeps the working set bounded. The delete is attempted at
+// most once an hour per process and never blocks or fails the attempt itself.
+const LOGIN_ATTEMPT_RETENTION_DAYS = (() => {
+    const configured = Number(process.env.LOGIN_ATTEMPT_RETENTION_DAYS);
+
+    return Number.isSafeInteger(configured) && configured > 0 ? configured : 30;
+})();
+
+const LOGIN_ATTEMPT_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+let lastLoginAttemptPruneAt = 0;
+
+const deleteLoginAttemptsOlderThan = async (cutoff) => {
+    return await prisma.loginAttempts.deleteMany({
+        where: {
+            AttemptTime: {
+                lt: cutoff
+            }
+        }
+    });
+};
+
+const pruneLoginAttemptsIfDue = async (now = Date.now()) => {
+    if (now - lastLoginAttemptPruneAt < LOGIN_ATTEMPT_PRUNE_INTERVAL_MS) {
+        return null;
+    }
+
+    lastLoginAttemptPruneAt = now;
+
+    try {
+        return await deleteLoginAttemptsOlderThan(
+            new Date(now - LOGIN_ATTEMPT_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+        );
+    } catch (error) {
+        console.error("Login attempt prune failed:", error.message);
+        return null;
+    }
+};
+
+// =====================================
 // Create Login Attempt
 // =====================================
 const createLoginAttempt = async ({
@@ -239,6 +282,8 @@ const createLoginAttempt = async ({
     email,
     isSuccessful
 }) => {
+    await pruneLoginAttemptsIfDue();
+
     return await prisma.loginAttempts.create({
         data: {
             UserID: userId,
@@ -262,7 +307,9 @@ return {
     rotateRefreshToken,
     countFailedLoginAttempts,
     findLatestFailedLoginAttempt,
-    createLoginAttempt
+    createLoginAttempt,
+    deleteLoginAttemptsOlderThan,
+    pruneLoginAttemptsIfDue
 };
 };
 
