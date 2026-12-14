@@ -27,6 +27,13 @@ const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_ATTEMPT_WINDOW_MINUTES = 15;
 const ACCOUNT_LOCKOUT_MINUTES = 15;
 
+// A login for an address with no account used to answer without hashing
+// anything, so response time told the caller whether the address exists. Every
+// failed login now pays for one bcrypt comparison, against this fixed hash when
+// there is no stored password to compare with. It is a real bcrypt hash at the
+// same cost factor as stored passwords; no account can match it.
+const DUMMY_PASSWORD_HASH = "$2b$12$TZl58JZIbPPze5lrclfRmuxi/C9I7NqmVacnV8d3TUK4Gmpucvo1G"; // gitleaks:allow
+
 // =====================================
 // Common Error Helper
 // =====================================
@@ -394,6 +401,10 @@ const login = async ({ Email, Password }) => {
     );
 
     if (!user || !user.IsActive) {
+        // Spend the same bcrypt work as a real verification before failing, so
+        // an unknown address and a wrong password take the same time.
+        await bcrypt.compare(Password, DUMMY_PASSWORD_HASH);
+
         await handleFailedLogin(
             user ? user.UserID : null,
             normalizedEmail
