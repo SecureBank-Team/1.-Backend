@@ -19,7 +19,7 @@ CREATE INDEX [PasswordResetTokens_UserID_idx]
 ON [dbo].[PasswordResetTokens] ([UserID]);
 
 ALTER TABLE [dbo].[PasswordResetTokens]
-ADD CONSTRAINT [FK_PasswordResetTokens_Users]
+ADD CONSTRAINT [PasswordResetTokens_UserID_fkey]
 FOREIGN KEY ([UserID])
 REFERENCES [dbo].[Users] ([UserID])
 ON DELETE NO ACTION
