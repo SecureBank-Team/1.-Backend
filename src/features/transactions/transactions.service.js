@@ -783,10 +783,11 @@ const getTransactions = async (principal) => {
         };
     }
 
-    // Customers see only account IDs for counterparties; privileged read roles
-    // may see account numbers, but no response exposes another user's UserID.
+    // A counterparty is identified by its account number, never by an internal
+    // AccountID or another user's UserID. Privileged read roles also get the
+    // AccountID because audit work needs to join rows; customers do not.
     const accountProjection = requester.roleKey === ROLE_KEYS.CUSTOMER
-        ? { select: { AccountID: true } }
+        ? { select: { AccountNumber: true } }
         : { select: { AccountID: true, AccountNumber: true } };
 
     return await prisma.transactions.findMany({
@@ -865,7 +866,7 @@ const getTransactionById = async (
     }
 
     const accountProjection = requester.roleKey === ROLE_KEYS.CUSTOMER
-        ? { select: { AccountID: true } }
+        ? { select: { AccountNumber: true } }
         : { select: { AccountID: true, AccountNumber: true } };
 
     const transaction = await prisma.transactions.findFirst({
