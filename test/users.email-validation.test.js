@@ -81,23 +81,32 @@ test("updating a user rejects an address that is not a valid email", async () =>
     });
 });
 
-// createUser checks that the address is a non-empty string before it validates the
-// format, so a non-string or an empty value stops at the required-field check.
+// createUser checks that the address is a non-empty string of at most 150
+// characters before it validates the format, so a non-string, an empty value or
+// an over-long one stops at the required-field check.
 const invalidEmailStrings = invalidEmails.filter((value) => typeof value === "string");
+const overlongEmail = invalidEmailStrings.find((value) => value.length > 150);
+const invalidFormatStrings = invalidEmailStrings.filter((value) => value.length <= 150);
 
 test("creating a user rejects the same addresses", async () => {
     await withHarness(async (calls) => {
-        for (const Email of invalidEmailStrings) {
+        for (const Email of invalidFormatStrings) {
             await assert.rejects(
-                usersService.createUser({ FullName: "New User", Email, Password: "secret" }, admin),
+                usersService.createUser({ FullName: "New User", Email, Password: "correct-horse-battery" }, admin),
                 { statusCode: 400, message: "Invalid email" }
             );
         }
 
+        // The length bound sits in the required-field guard, ahead of format validation.
+        await assert.rejects(
+            usersService.createUser({ FullName: "New User", Email: overlongEmail, Password: "correct-horse-battery" }, admin),
+            { statusCode: 400, message: "FullName, Email and Password are required" }
+        );
+
         // A missing address is still caught by the required-field check first.
         for (const Email of [undefined, null, "", 42]) {
             await assert.rejects(
-                usersService.createUser({ FullName: "New User", Email, Password: "secret" }, admin),
+                usersService.createUser({ FullName: "New User", Email, Password: "correct-horse-battery" }, admin),
                 { statusCode: 400, message: "FullName, Email and Password are required" }
             );
         }
@@ -110,7 +119,7 @@ test("a valid address is trimmed and stored on update and create", async () => {
     await withHarness(async (calls) => {
         await usersService.updateUser(42, { Email: "  customer@example.com  " }, admin);
         await usersService.createUser(
-            { FullName: "New User", Email: " new.customer+bank@example.co.uk ", Password: "secret" },
+            { FullName: "New User", Email: " new.customer+bank@example.co.uk ", Password: "correct-horse-battery" },
             admin
         );
 
