@@ -11,6 +11,8 @@ const {
     reserveDailyOutflow
 } = require("./transaction-limits");
 
+const MAX_ACCOUNT_BALANCE = new Prisma.Decimal("999999999999999.9999");
+
 // =====================================
 // Helper: Create Error
 // =====================================
@@ -95,7 +97,19 @@ const validateAmount = (amount, operation) => {
         );
     }
 
+    if (normalizedAmount.greaterThan("999999999999999.9999")) {
+        throw createError(`${operation} amount exceeds the supported maximum`, 400);
+    }
+
     return normalizedAmount;
+};
+
+const validateDescription = (description, fallback) => {
+    if (description === undefined || description === null || description === "") return fallback;
+    if (typeof description !== "string" || description.length > 255) {
+        throw createError("Description must be text and cannot exceed 255 characters", 400);
+    }
+    return description.trim() || fallback;
 };
 
 // =====================================
@@ -113,6 +127,20 @@ const checkAccountOwnership = (account, principal, permission, operation, action
 const findAccountForPrincipal = (tx, accountId, principal) => isAdmin(principal)
     ? tx.accounts.findUnique({ where: { AccountID: accountId } })
     : tx.accounts.findFirst({ where: { AccountID: accountId, UserID: principal.UserID } });
+
+// Financial audit rows are written inside the same Prisma transaction as the
+// balance, transaction, and ledger changes. Any audit failure rolls everything back.
+const writeFinancialAudit = async (tx, requester, actionType, transaction, details) => {
+    await tx.auditLogs.create({
+        data: {
+            UserID: requester.userId,
+            ActionType: actionType,
+            TableName: "Transactions",
+            RecordID: transaction.TransactionID,
+            Details: JSON.stringify(details)
+        }
+    });
+};
 
 // =====================================
 // Deadlock Retry
@@ -289,14 +317,21 @@ const deposit = async (
                 throw createError("Account is not active", 409);
             }
 
+            // The balance ceiling is checked here and again inside the
+            // conditional update, so a concurrent deposit cannot cross it.
+            if (new Prisma.Decimal(account.Balance).plus(depositAmount).greaterThan(MAX_ACCOUNT_BALANCE)) {
+                throw createError("Deposit would exceed the maximum supported account balance", 409);
+            }
+
             // Limits are enforced before any money moves
             assertWithinTransactionLimit(depositAmount);
 
-            // 4. Update balance only if account is still active
+            // 4. Update balance only if the account is still active and under the ceiling
             const updateResult = await tx.accounts.updateMany({
                 where: {
                     AccountID: normalizedAccountId,
-                    AccountStatus: "Active"
+                    AccountStatus: "Active",
+                    Balance: { lte: MAX_ACCOUNT_BALANCE.minus(depositAmount) }
                 },
                 data: {
                     Balance: {
@@ -315,7 +350,7 @@ const deposit = async (
                     ToAccountID: normalizedAccountId,
                     TransactionType: "Deposit",
                     Amount: depositAmount,
-                    Description: description || "Account Deposit",
+                    Description: validateDescription(description, "Account Deposit"),
                     IdempotencyKey: storageKey
                 }
             });
@@ -444,7 +479,7 @@ const withdraw = async (
                     FromAccountID: normalizedAccountId,
                     TransactionType: "Withdrawal",
                     Amount: withdrawalAmount,
-                    Description: description || "Account Withdrawal",
+                    Description: validateDescription(description, "Account Withdrawal"),
                     IdempotencyKey: storageKey
                 }
             });
@@ -573,6 +608,12 @@ const transfer = async (
                 throw createError("Insufficient balance", 409);
             }
 
+            // A credit that would push the receiver past the balance ceiling is
+            // a recipient-side failure, so it answers like every other one.
+            if (new Prisma.Decimal(receiver.Balance).plus(transferAmount).greaterThan(MAX_ACCOUNT_BALANCE)) {
+                throw recipientRejected();
+            }
+
             // Limits are enforced before any money moves
             assertWithinTransactionLimit(transferAmount);
             await reserveDailyOutflow(tx, requester.userId, transferAmount);
@@ -606,7 +647,10 @@ const transfer = async (
                         }
                         : {
                             AccountID: leg.accountId,
-                            AccountStatus: "Active"
+                            AccountStatus: "Active",
+                            Balance: {
+                                lte: MAX_ACCOUNT_BALANCE.minus(transferAmount)
+                            }
                         },
                     data: isDebit
                         ? { Balance: { decrement: transferAmount } }
@@ -617,7 +661,7 @@ const transfer = async (
                     throw createError(
                         isDebit
                             ? "Insufficient balance or sender account is not active"
-                            : "Receiver account is not active",
+                            : "Receiver account is not active or its balance limit would be exceeded",
                         409
                     );
                 }
@@ -630,7 +674,7 @@ const transfer = async (
                     ToAccountID: receiver.AccountID,
                     TransactionType: "Transfer",
                     Amount: transferAmount,
-                    Description: description || "Account Transfer",
+                    Description: validateDescription(description, "Account Transfer"),
                     IdempotencyKey: storageKey
                 }
             });
@@ -708,26 +752,18 @@ const getTransactions = async (principal) => {
         };
     }
 
-    // Admin and Auditor can see all transactions; Customer queries are owner-filtered.
+    // Customers see only account IDs for counterparties; privileged read roles
+    // may see account numbers, but no response exposes another user's UserID.
+    const accountProjection = requester.roleKey === ROLE_KEYS.CUSTOMER
+        ? { select: { AccountID: true } }
+        : { select: { AccountID: true, AccountNumber: true } };
+
     return await prisma.transactions.findMany({
         where: whereCondition,
 
         include: {
-            Accounts_Transactions_FromAccountIDToAccounts: {
-                select: {
-                    AccountID: true,
-                    AccountNumber: true,
-                    UserID: true
-                }
-            },
-
-            Accounts_Transactions_ToAccountIDToAccounts: {
-                select: {
-                    AccountID: true,
-                    AccountNumber: true,
-                    UserID: true
-                }
-            }
+            Accounts_Transactions_FromAccountIDToAccounts: accountProjection,
+            Accounts_Transactions_ToAccountIDToAccounts: accountProjection
         },
 
         orderBy: {
@@ -797,25 +833,15 @@ const getTransactionById = async (
         };
     }
 
+    const accountProjection = requester.roleKey === ROLE_KEYS.CUSTOMER
+        ? { select: { AccountID: true } }
+        : { select: { AccountID: true, AccountNumber: true } };
+
     const transaction = await prisma.transactions.findFirst({
         where: whereCondition,
-
         include: {
-            Accounts_Transactions_FromAccountIDToAccounts: {
-                select: {
-                    AccountID: true,
-                    AccountNumber: true,
-                    UserID: true
-                }
-            },
-
-            Accounts_Transactions_ToAccountIDToAccounts: {
-                select: {
-                    AccountID: true,
-                    AccountNumber: true,
-                    UserID: true
-                }
-            }
+            Accounts_Transactions_FromAccountIDToAccounts: accountProjection,
+            Accounts_Transactions_ToAccountIDToAccounts: accountProjection
         }
     });
 

@@ -320,7 +320,7 @@ const register = async ({
         Phone !== null &&
         (
             typeof Phone !== "string" ||
-            Phone.trim().length > 30
+            Phone.trim().length > 20
         )
     ) {
         throw createError("Invalid phone number", 400);
@@ -328,7 +328,8 @@ const register = async ({
 
     const customerRoles = await authRepository.findRolesByNormalizedName("customer");
     if (!Array.isArray(customerRoles) || customerRoles.length !== 1 ||
-        !Number.isSafeInteger(customerRoles[0]?.RoleID) || customerRoles[0].RoleID <= 0) {
+        !Number.isSafeInteger(customerRoles[0]?.RoleID) || customerRoles[0].RoleID <= 0 ||
+        customerRoles[0]?.RoleKey !== "CUSTOMER") {
         throw createError("Customer role is unavailable", 500);
     }
     const customerRole = customerRoles[0];
@@ -341,7 +342,7 @@ const register = async ({
                 FullName: FullName.trim(),
                 Email: normalizedEmail,
                 PasswordHash: passwordHash,
-                Phone: Phone ? Phone.trim() : null,
+                Phone: Phone?.trim() || null,
                 // RoleID is used here only as the foreign key for the resolved
                 // normalized Customer role, never as an authorization value.
                 RoleID: customerRole.RoleID,

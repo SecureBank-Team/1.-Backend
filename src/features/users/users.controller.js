@@ -29,7 +29,8 @@ const getAllUsers = async (req, res) => {
 // =====================================
 const createUser = async (req, res) => {
     try {
-        const { FullName, Email, Password, Phone } = req.body;
+        const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+        const { FullName, Email, Password, Phone } = body;
 
         const user = await usersService.createUser({
             FullName,
@@ -106,6 +107,21 @@ const getUserByEmail = async (req, res) => {
             message: error.statusCode
                 ? error.message
                 : "Failed to search users"
+        });
+    }
+};
+
+// =====================================
+// Get Current Authenticated User
+// =====================================
+const getMyProfile = async (req, res) => {
+    try {
+        const user = await usersService.getMyProfile(req.user);
+        return res.status(200).json({ success: true, user });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            success: false,
+            message: error.statusCode ? error.message : "Failed to retrieve your profile"
         });
     }
 };
@@ -205,7 +221,7 @@ const deleteUser = async (req, res) => {
 
         res.status(200).json({
             success: true,
-            message: "User deleted successfully"
+            message: "User deactivated successfully"
         });
 
     } catch (error) {
@@ -228,6 +244,7 @@ module.exports = {
     createUser,
     getUserByName,
     getUserByEmail,
+    getMyProfile,
     getUserById,
     getUsersByRole,
     updateUser,

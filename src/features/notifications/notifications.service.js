@@ -1,6 +1,15 @@
 
 const notificationsRepository = require("./notifications.repository");
-const { assertAdmin } = require("../roles/authorization.guard");
+const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
+const { ROLE_KEYS } = require("../roles/role-keys");
+
+const assertNotificationAccess = (user) => {
+    if (!isAdmin(user) && getRoleKey(user) !== ROLE_KEYS.CUSTOMER) {
+        const error = new Error("You are not allowed to access notifications");
+        error.statusCode = 403;
+        throw error;
+    }
+};
 
 // =====================================
 // Validate User ID
@@ -46,7 +55,7 @@ const validateNotificationId = (id) => {
 // Get All Notifications
 // =====================================
 const getAllNotifications = async (user, query) => {
-    assertAdmin(user);
+    assertNotificationAccess(user);
     const userId = validateUserId(user);
 
     const page = Number(query.page || 1);
@@ -87,7 +96,7 @@ const getAllNotifications = async (user, query) => {
 // Get Notification By ID
 // =====================================
 const getNotificationById = async (id, user) => {
-    assertAdmin(user);
+    assertNotificationAccess(user);
     const userId = validateUserId(user);
     const notificationId = validateNotificationId(id);
 
@@ -110,7 +119,7 @@ const getNotificationById = async (id, user) => {
 // Mark Notification As Read
 // =====================================
 const markNotificationAsRead = async (id, user) => {
-    assertAdmin(user);
+    assertNotificationAccess(user);
     const userId = validateUserId(user);
     const notificationId = validateNotificationId(id);
 
@@ -145,7 +154,7 @@ const markNotificationAsRead = async (id, user) => {
 // Mark All Notifications As Read
 // =====================================
 const markAllNotificationsAsRead = async (user) => {
-    assertAdmin(user);
+    assertNotificationAccess(user);
     const userId = validateUserId(user);
 
     const result = await notificationsRepository.markAllAsRead(userId);

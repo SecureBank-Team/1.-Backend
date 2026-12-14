@@ -25,9 +25,4 @@ const authorizeAdmin = () => (req, res, next) => {
     return next();
 };
 
-const denyRoleMutation = (_req, res) => res.status(403).json({
-    success: false,
-    message: "Role management is read-only"
-});
-
-module.exports = { authorizeOperation, authorizeAdmin, denyRoleMutation };
+module.exports = { authorizeOperation, authorizeAdmin };

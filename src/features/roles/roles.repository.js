@@ -22,6 +22,7 @@ const formatRole = (role) => {
 
     return {
         RoleID: role.RoleID,
+        RoleKey: role.RoleKey ?? null,
         RoleName: role.RoleName,
         Permissions: (role.RolePermissions || [])
             .filter((item) => item.Permissions)
@@ -115,18 +116,57 @@ const findPermissionsByIds = async (ids) => {
 
 // Create role and connect permissions
 const createRole = async (data, permissionIds) => {
-    throw createError("Role management is read-only", 403);
+    const role = await prisma.roles.create({
+        data: {
+            RoleName: data.RoleName,
+            // Custom roles intentionally have no canonical RoleKey. They remain
+            // fail-closed in authentication until an explicit policy is added.
+            RoleKey: null,
+            RolePermissions: {
+                create: permissionIds.map((permissionId) => ({
+                    Permissions: { connect: { PermissionID: permissionId } }
+                }))
+            }
+        },
+        include: roleInclude
+    });
+    return formatRole(role);
 };
 
-// Update role and optionally replace its permissions
-const updateRole = async (id, data, permissionIds) => {
-    throw createError("Role management is read-only", 403);
-};
+// Update role name and replace permissions atomically when PermissionIDs is supplied.
+const updateRole = async (id, data, permissionIds) => prisma.$transaction(async (tx) => {
+    if (Object.keys(data).length > 0) {
+        await tx.roles.update({
+            where: { RoleID: Number(id) },
+            data
+        });
+    }
 
-// Delete role and its permission links
-const deleteRole = async (id) => {
-    throw createError("Role management is read-only", 403);
-};
+    if (Array.isArray(permissionIds)) {
+        await tx.rolePermissions.deleteMany({ where: { RoleID: Number(id) } });
+        if (permissionIds.length) {
+            await tx.rolePermissions.createMany({
+                data: permissionIds.map((PermissionID) => ({
+                    RoleID: Number(id),
+                    PermissionID
+                }))
+            });
+        }
+    }
+
+    const role = await tx.roles.findUnique({
+        where: { RoleID: Number(id) },
+        include: roleInclude
+    });
+    return formatRole(role);
+});
+
+// Delete permission links and role in one transaction. The Users FK remains
+// the final guard against deleting a role that became assigned concurrently.
+const deleteRole = async (id) => prisma.$transaction(async (tx) => {
+    await tx.rolePermissions.deleteMany({ where: { RoleID: Number(id) } });
+    await tx.roles.delete({ where: { RoleID: Number(id) } });
+});
 
 // Count users assigned to a role
 const countUsersByRole = async (id) => {

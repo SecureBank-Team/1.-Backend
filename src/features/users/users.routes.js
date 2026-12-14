@@ -7,6 +7,7 @@ const {
     createUser,
     getUserByName,
     getUserByEmail,
+    getMyProfile,
     getUserById,
     getUsersByRole,
     updateUser,
@@ -55,6 +56,11 @@ router.get(
     authorizeOperation({ operation: "users:search-by-email", action: "read", permission: "ManageUsers" }),
     getUserByEmail
 );
+
+// =====================================
+// GET Current Authenticated User
+// =====================================
+router.get("/me", authenticateToken, getMyProfile);
 
 // =====================================
 // GET User By ID

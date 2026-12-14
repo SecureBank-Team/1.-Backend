@@ -145,7 +145,8 @@ const deleteAccount = async (accountId) => {
             AccountID: BigInt(accountId),
             AccountStatus: {
                 not: "Closed"
-            }
+            },
+            Balance: 0
         },
         data: {
             AccountStatus: "Closed"

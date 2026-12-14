@@ -145,6 +145,9 @@ const deleteAccount = async (accountId, principal) => {
     const account = await accountsRepository.getAccountById(id);
     if (!account) throw createError("Account not found", 404);
     if (account.AccountStatus === "Closed") throw createError("Account is already closed", 409);
+    if (Number(account.Balance) !== 0) {
+        throw createError("Account balance must be zero before closing", 409);
+    }
     const result = await accountsRepository.deleteAccount(id);
     if (!result) throw createError("Account could not be closed", 409);
 

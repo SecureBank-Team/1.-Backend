@@ -58,7 +58,7 @@ const getRoleByName = async (req, res) => {
 // Create role
 const createRole = async (req, res) => {
     try {
-        const role = await rolesService.createRole(req.body);
+        const role = await rolesService.createRole(req.body, req.user);
 
         return res.status(201).json({
             success: true,
@@ -78,7 +78,8 @@ const updateRole = async (req, res) => {
     try {
         const role = await rolesService.updateRole(
             req.params.id,
-            req.body
+            req.body,
+            req.user
         );
 
         return res.status(200).json({
@@ -97,7 +98,7 @@ const updateRole = async (req, res) => {
 // Delete role
 const deleteRole = async (req, res) => {
     try {
-        await rolesService.deleteRole(req.params.id);
+        await rolesService.deleteRole(req.params.id, req.user);
 
         return res.status(200).json({
             success: true,

@@ -31,7 +31,8 @@ const findRolesByNormalizedName = async (roleName) => {
     const roles = await prisma.roles.findMany({
         select: {
             RoleID: true,
-            RoleName: true
+            RoleName: true,
+            RoleKey: true
         }
     });
 

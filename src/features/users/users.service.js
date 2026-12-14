@@ -42,7 +42,7 @@ const normalizeEmail = (value) => {
         throw createError("Invalid email", 400);
     }
 
-    const email = value.trim();
+    const email = value.trim().toLowerCase();
 
     if (email.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(email)) {
         throw createError("Invalid email", 400);
@@ -66,19 +66,19 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     checkOperation(principal, "users:create", "create");
 
     if (
-        !FullName ||
-        typeof FullName !== "string" ||
-        !FullName.trim() ||
-        !Email ||
-        typeof Email !== "string" ||
-        !Email.trim() ||
-        !Password ||
-        typeof Password !== "string"
+        typeof FullName !== "string" || !FullName.trim() || FullName.trim().length > 100 ||
+        typeof Email !== "string" || !Email.trim() || Email.trim().length > 150 ||
+        typeof Password !== "string" || Password.length < 8 || Buffer.byteLength(Password, "utf8") > 72
     ) {
         throw createError(
             "FullName, Email and Password are required",
             400
         );
+    }
+
+    if (Phone !== undefined && Phone !== null &&
+        (typeof Phone !== "string" || Phone.trim().length > 20)) {
+        throw createError("Phone cannot exceed 20 characters", 400);
     }
 
     const cleanEmail = normalizeEmail(Email);
@@ -108,7 +108,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
             FullName: FullName.trim(),
             Email: cleanEmail,
             PasswordHash: passwordHash,
-            Phone: Phone || null,
+            Phone: Phone?.trim() || null,
             RoleID: customerRole.RoleID,
             IsActive: true
         });
@@ -161,12 +161,26 @@ const getUserByEmail = async (email, principal) => {
 };
 
 // =====================================
+// Get Current Authenticated User
+// =====================================
+const getMyProfile = async (principal) => {
+    const userId = Number(principal?.UserID);
+    if (!Number.isSafeInteger(userId) || userId <= 0 ||
+        !Object.values(ROLE_KEYS).includes(principal?.roleKey)) {
+        throw createError("Authenticated user information is invalid", 401);
+    }
+    const user = await usersRepository.findUserById(userId);
+    if (!user) throw createError("User not found", 404);
+    return user;
+};
+
+// =====================================
 // Get User By ID
 // =====================================
 const getUserById = async (id, principal) => {
     checkOperation(principal, "users:get-by-id", "read");
 
-    if (!id || !/^\d+$/.test(String(id))) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
         throw createError("Invalid user ID", 400);
     }
 
@@ -193,9 +207,12 @@ const getUsersByRole = async (roleKey, principal) => {
 // =====================================
 const updateUser = async (id, data, requester) => {
     checkOperation(requester, "users:update", "update");
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw createError("Invalid request body", 400);
+    }
 
     // Validate User ID
-    if (!id || !/^\d+$/.test(String(id))) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
         throw createError("Invalid user ID", 400);
     }
 
@@ -233,6 +250,9 @@ const updateUser = async (id, data, requester) => {
 
     // Protect existing Admin accounts
     if (existingUser.Roles?.RoleKey === ROLE_KEYS.ADMIN) {
+        if (Number(requester.UserID) !== Number(id)) {
+            throw createError("Another Admin account cannot be modified", 403);
+        }
 
         if (RoleID !== undefined) {
             throw createError("Admin role cannot be changed", 403);
@@ -248,7 +268,8 @@ const updateUser = async (id, data, requester) => {
 
         if (
             typeof FullName !== "string" ||
-            !FullName.trim()
+            !FullName.trim() ||
+            FullName.trim().length > 100
         ) {
             throw createError("Invalid full name", 400);
         }
@@ -261,7 +282,8 @@ const updateUser = async (id, data, requester) => {
 
         if (
             typeof Email !== "string" ||
-            !Email.trim()
+            !Email.trim() ||
+            Email.trim().length > 150
         ) {
             throw createError("Invalid email", 400);
         }
@@ -283,7 +305,10 @@ const updateUser = async (id, data, requester) => {
 
     // Update Phone
     if (Phone !== undefined) {
-        updateData.Phone = Phone || null;
+        if (Phone !== null && (typeof Phone !== "string" || Phone.trim().length > 20)) {
+            throw createError("Invalid phone number", 400);
+        }
+        updateData.Phone = Phone ? Phone.trim() : null;
     }
 
     // Validate RoleID
@@ -362,7 +387,7 @@ const deleteUser = async (id, requester) => {
     checkOperation(requester, "users:delete", "delete");
 
     // Validate User ID
-    if (!id || !/^\d+$/.test(String(id))) {
+    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
         throw createError("Invalid user ID", 400);
     }
 
@@ -393,17 +418,18 @@ const deleteUser = async (id, requester) => {
     }
 
     try {
-        const deletedUser = await usersRepository.deleteUser(id);
+        const deactivated = await usersRepository.deactivateUser(id);
+        if (!deactivated) throw createError("User is already inactive", 409);
 
         await writeAuditLogSafely({
             userId: requester.UserID,
-            actionType: AUDIT_ACTIONS.USER_DELETED,
+            actionType: AUDIT_ACTIONS.USER_DEACTIVATED,
             tableName: "Users",
             recordId: id,
-            details: `Deleted user with role ${existingUser.Roles?.RoleKey || "UNKNOWN"}`
+            details: `Deactivated user with role ${existingUser.Roles?.RoleKey || "UNKNOWN"}`
         });
 
-        return deletedUser;
+        return deactivated;
 
     } catch (error) {
 
@@ -426,6 +452,7 @@ module.exports = {
     createUser,
     getUserByName,
     getUserByEmail,
+    getMyProfile,
     getUserById,
     getUsersByRole,
     updateUser,

@@ -71,10 +71,8 @@ const validatePermissionIds = async (permissionIds) => {
 
 // Check duplicate role name (case-insensitive)
 const checkDuplicateRoleName = async (name, excludeId = null) => {
-    const existingRole =
-        await rolesRepository.findRoleByNormalizedName(name);
-
-    if (existingRole && existingRole.RoleID !== excludeId) {
+    const existingRoles = await rolesRepository.findRolesByNormalizedName(name);
+    if (existingRoles.some((role) => role.RoleID !== excludeId)) {
         throw createError("Role name already exists", 409);
     }
 };
@@ -115,19 +113,86 @@ const getRoleByName = async (name, principal) => {
     return role;
 };
 
-// Create role
-const createRole = async ({ RoleName, PermissionIDs = [] } = {}) => {
-    throw createError("Role management is read-only", 403);
+// Create role. Custom roles have no canonical RoleKey and therefore remain
+// unable to authenticate until an explicit authorization policy is defined.
+const createRole = async (data = {}, principal) => {
+    assertAdmin(principal);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw createError("Invalid role data", 400);
+    }
+    const allowedKeys = new Set(["RoleName", "PermissionIDs"]);
+    if (Object.keys(data).some((key) => !allowedKeys.has(key))) {
+        throw createError("Only RoleName and PermissionIDs can be supplied", 400);
+    }
+    const roleName = validateRoleName(data.RoleName);
+    await checkDuplicateRoleName(roleName);
+    const permissionIds = await validatePermissionIds(data.PermissionIDs ?? []);
+    try {
+        return await rolesRepository.createRole({ RoleName: roleName }, permissionIds);
+    } catch (error) {
+        if (error.code === "P2002") throw createError("Role name already exists", 409);
+        throw error;
+    }
 };
 
-// Update role
-const updateRole = async (id, data) => {
-    throw createError("Role management is read-only", 403);
+// Update a non-Admin role. RoleKey is never accepted from the request.
+const updateRole = async (id, data, principal) => {
+    assertAdmin(principal);
+    validateRoleId(id);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw createError("Invalid role data", 400);
+    }
+    const allowedKeys = new Set(["RoleName", "PermissionIDs"]);
+    if (Object.keys(data).length === 0 || Object.keys(data).some((key) => !allowedKeys.has(key))) {
+        throw createError("Only RoleName and PermissionIDs can be updated", 400);
+    }
+
+    const existing = await rolesRepository.findRoleByIdWithKey(id);
+    if (!existing) throw createError("Role not found", 404);
+    if (existing.RoleKey === "ADMIN") throw createError("The Admin role cannot be modified", 403);
+
+    const updateData = {};
+    if (Object.hasOwn(data, "RoleName")) {
+        updateData.RoleName = validateRoleName(data.RoleName);
+        if (existing.RoleKey === "CUSTOMER" && updateData.RoleName.toLowerCase() !== "customer") {
+            throw createError("The canonical Customer role name cannot be changed", 403);
+        }
+        await checkDuplicateRoleName(updateData.RoleName, Number(id));
+    }
+    const permissionIds = Object.hasOwn(data, "PermissionIDs")
+        ? await validatePermissionIds(data.PermissionIDs)
+        : undefined;
+
+    try {
+        return await rolesRepository.updateRole(id, updateData, permissionIds);
+    } catch (error) {
+        if (error.code === "P2002") throw createError("Role name already exists", 409);
+        throw error;
+    }
 };
 
-// Delete role
-const deleteRole = async (id) => {
-    throw createError("Role management is read-only", 403);
+// Delete only an unassigned, non-Admin role.
+const deleteRole = async (id, principal) => {
+    assertAdmin(principal);
+    validateRoleId(id);
+    const existing = await rolesRepository.findRoleByIdWithKey(id);
+    if (!existing) throw createError("Role not found", 404);
+    if (existing.RoleKey === "ADMIN") throw createError("The Admin role cannot be deleted", 403);
+    if (existing.RoleKey) throw createError("Canonical system roles cannot be deleted", 403);
+
+    const assignedUsers = await rolesRepository.countUsersByRole(id);
+    if (assignedUsers > 0) {
+        throw createError("Role cannot be deleted while users are assigned to it", 409);
+    }
+
+    try {
+        await rolesRepository.deleteRole(id);
+    } catch (error) {
+        if (error.code === "P2003") {
+            throw createError("Role is still in use and cannot be deleted", 409);
+        }
+        throw error;
+    }
 };
 
 module.exports = {

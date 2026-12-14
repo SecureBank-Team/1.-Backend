@@ -27,6 +27,65 @@ const postflight = fs.readFileSync(postflightPath, "utf8");
 const rollback = fs.readFileSync(rollbackPath, "utf8");
 const baselineEquivalence = fs.readFileSync(baselineEquivalencePath, "utf8");
 
+function normalizeOuterSqlExpression(value) {
+    const trimSqlWhitespace = (text) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    let expression = trimSqlWhitespace(value);
+    while (expression.startsWith("(") && expression.endsWith(")")) {
+        let depth = 0;
+        let inString = false;
+        let inBracket = false;
+        let inDoubleQuote = false;
+        let enclosesWholeExpression = true;
+        for (let index = 0; index < expression.length; index++) {
+            const character = expression[index];
+            if (inString) {
+                if (character === "'" && expression[index + 1] === "'") index++;
+                else if (character === "'") inString = false;
+            } else if (inBracket) {
+                if (character === "]" && expression[index + 1] === "]") index++;
+                else if (character === "]") inBracket = false;
+            } else if (inDoubleQuote) {
+                if (character === '"' && expression[index + 1] === '"') index++;
+                else if (character === '"') inDoubleQuote = false;
+            } else if (character === "'") inString = true;
+            else if (character === "[") inBracket = true;
+            else if (character === '"') inDoubleQuote = true;
+            else if (character === "(") depth++;
+            else if (character === ")" && --depth === 0 && index < expression.length - 1) {
+                enclosesWholeExpression = false;
+                break;
+            }
+        }
+        if (!enclosesWholeExpression || depth !== 0 || inString || inBracket || inDoubleQuote) break;
+        expression = trimSqlWhitespace(expression.slice(1, -1));
+    }
+    return expression;
+}
+
+function matchManifestIndex(expected, actualIndexes, allExpected = [expected]) {
+    const generated = (entry) => /^(?:PK|UQ)__/.test(entry.name);
+    const coreMatches = (actual, entry) => actual.table === entry.table
+        && actual.unique === entry.unique
+        && actual.type === entry.type
+        && actual.isPrimaryKey === entry.isPrimaryKey
+        && actual.isUniqueConstraint === entry.isUniqueConstraint
+        && JSON.stringify(actual.keys) === JSON.stringify(entry.keys)
+        && JSON.stringify(actual.directions) === JSON.stringify(entry.directions)
+        && JSON.stringify(actual.includes) === JSON.stringify(entry.includes)
+        && actual.filter === entry.filter
+        && actual.disabled === entry.disabled
+        && actual.hypothetical === entry.hypothetical;
+    const candidateFor = (entry, actual) => actual.table === entry.table
+        && (actual.name === entry.name || (generated(entry) && coreMatches(actual, entry)));
+    const candidates = actualIndexes.filter((actual) => candidateFor(expected, actual));
+    const consumers = candidates.filter((actual) => allExpected.filter((entry) => candidateFor(entry, actual)).length === 1);
+    if (candidates.length > 1) return { status: "duplicate", candidates };
+    if (candidates.length === 0) return { status: "missing", candidates };
+    if (consumers.length !== candidates.length) return { status: "ambiguous", candidates };
+    if (!coreMatches(candidates[0])) return { status: "structural-difference", candidates };
+    return { status: "match", candidates };
+}
+
 const expectedCheckNames = [
     "CK_Accounts_Balance",
     "CK_Accounts_Status",
@@ -111,34 +170,55 @@ test("rollback restores the exact reviewed pre-migration assignments transaction
 
 test("baseline equivalence gate statically covers the baseline catalog and stays read-only", () => {
     const tableNames = ["Accounts", "AccountTypes", "AuditLogs", "Beneficiaries", "Employees", "LoginAttempts", "Notifications", "Permissions", "RolePermissions", "Roles", "TransactionLedger", "Transactions", "Users", "RefreshTokens"];
+    const executableEquivalence = baselineEquivalence.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
     assert.match(baselineEquivalence, /DECLARE @ExpectedTables TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedColumns TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
-    assert.match(baselineEquivalence, /DB_NAME\(\)\s*<>\s*N'SecureBankDB_MigrationTest'/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/);
+    assert.match(baselineEquivalence, /Baseline equivalence is restricted to SecureBankDB_MigrationTest/);
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
     assert.match(baselineEquivalence, /IdentityNotForReplication/);
-    assert.match(baselineEquivalence, /IsAnsiPadded<>1/);
+    assert.match(baselineEquivalence, /IsAnsiPadded<>CASE WHEN a\.SystemTypeName COLLATE DATABASE_DEFAULT IN \(N'char',N'varchar',N'nchar',N'nvarchar',N'text',N'ntext',N'binary',N'varbinary',N'image',N'sql_variant'\) THEN 1 ELSE 0 END/);
     assert.match(baselineEquivalence, /IsUserDefined=1/);
     assert.match(baselineEquivalence, /IsMasked=1/);
     assert.match(baselineEquivalence, /EncryptionType IS NOT NULL/);
+    assert.match(baselineEquivalence, /RuleObjectId<>0/);
+    assert.match(baselineEquivalence, /IsColumnSet=1/);
+    assert.match(baselineEquivalence, /XmlCollectionId<>0/);
     assert.match(baselineEquivalence, /KeyDirections/);
     assert.match(baselineEquivalence, /a\.IncludeColumns/);
     assert.match(baselineEquivalence, /a\.FilterDefinition IS NOT NULL/);
+    assert.match(baselineEquivalence, /a\.HasFilter<>0/);
     assert.match(baselineEquivalence, /a\.IsDisabled<>0/);
     assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
-    assert.match(baselineEquivalence, /KeyDirections LIKE N'%DESC%'/);
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.IndexName\)=CONVERT\(varbinary\(256\),e\.IndexName\)/);
+    assert.match(baselineEquivalence, /i\.fill_factor AS \[FillFactor\]/);
+    assert.match(baselineEquivalence, /a\.\[FillFactor\]<>0/);
+    assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1)"),
+        "reference number key is a unique constraint in the baseline DDL");
+    assert.match(baselineEquivalence, /KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
+    assert.match(baselineEquivalence, /e\.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK\[_\]\[_\]%'/);
+    assert.match(baselineEquivalence, /e\.IndexName COLLATE DATABASE_DEFAULT LIKE N'UQ\[_\]\[_\]%'/);
+    assert.match(baselineEquivalence, /a\.IsPrimaryKey=e\.IsPrimaryKey AND a\.IsUniqueConstraint=e\.IsUniqueConstraint AND a\.IsUnique=e\.IsUnique/);
     assert.match(baselineEquivalence, /a\.DefaultName/);
     assert.match(baselineEquivalence, /e\.DefaultName/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)=CONVERT\(varbinary\(256\),e\.FkName\)/);
-    assert.match(baselineEquivalence, /SourceSchema<>N'dbo'/);
-    assert.match(baselineEquivalence, /TargetSchema<>N'dbo'/);
+    assert.match(baselineEquivalence, /a\.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.ColumnMapping COLLATE DATABASE_DEFAULT<>e\.ColumnMapping COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TableName COLLATE DATABASE_DEFAULT<>e\.TableName COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /s\.name COLLATE DATABASE_DEFAULT=N'dbo'/);
+    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.CheckName/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
+    assert.match(baselineEquivalence, /EXTRA OBJECT/);
+    assert.match(baselineEquivalence, /EXTRA TYPE/);
+    assert.match(baselineEquivalence, /o\.type COLLATE DATABASE_DEFAULT NOT IN \('U','PK','UQ','F','C','D','TR'\)/);
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\).*ActualFks/s);
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\).*ActualChecks/s);
     for (const table of tableNames) {
         assert.ok(baselineEquivalence.includes(`(N'${table}')`), `equivalence manifest missing table ${table}`);
         assert.ok(baseline.includes(`CREATE TABLE [dbo].[${table}]`), `baseline missing table ${table}`);
@@ -174,8 +254,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /i.has_filter HasFilter/);
     assert.match(baselineEquivalence, /i.is_disabled IsDisabled/);
     assert.doesNotMatch(baselineEquivalence, /LIKE N'PK\[_\]%'/, "PK classification must come from catalog flags, not names");
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),LTRIM\(RTRIM\(/);
-    assert.doesNotMatch(baselineEquivalence, /UPPER\(REPLACE|NormalizedDefinition/);
+    assert.match(baselineEquivalence, /DECLARE @ExpressionPairs TABLE/);
+    assert.match(baselineEquivalence, /IF @Character=N'''' AND SUBSTRING\(@Expression,@Position\+1,1\)=N''''/);
+    assert.match(baselineEquivalence, /ELSE IF @Character=N'\]' SET @InBracket=0/);
+    assert.match(baselineEquivalence, /NormalizedExpected nvarchar\(max\)/);
+    assert.match(baselineEquivalence, /NormalizedActual nvarchar\(max\)/);
     assert.doesNotMatch(baselineEquivalence, /names are informational/i);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),e\.DefaultName\)/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),a\.FkName\)/);
@@ -185,7 +268,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /SELECT N'FAIL'/);
     assert.match(baselineEquivalence, /SELECT N'PASS'/);
     assert.match(baselineEquivalence, /No table data was read/);
-    assert.doesNotMatch(baselineEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
+    assert.doesNotMatch(executableEquivalence, /\b(INSERT\s+INTO\s+dbo\.|UPDATE\s+dbo\.|DELETE\s+FROM\s+dbo\.|MERGE\s+INTO\s+dbo\.|ALTER\s+TABLE\s+dbo\.|CREATE\s+(TABLE|INDEX)\s+dbo\.|DROP\s+(TABLE|INDEX|DATABASE)\s+dbo\.)\b/i);
+    assert.doesNotMatch(executableEquivalence, /\b(EXEC(?:UTE)?|USE|TRUNCATE|MERGE)\b/i);
+    assert.doesNotMatch(executableEquivalence, /\bINSERT\s+INTO\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(executableEquivalence, /\bDELETE\s+FROM\s+(?!@)[\w.[]/i);
+    assert.doesNotMatch(executableEquivalence, /\bUPDATE\s+(?!@)[\w.[]/i);
     assert.doesNotMatch(baselineEquivalence, /_prisma_migrations/i);
     assert.doesNotMatch(baselineEquivalence, /\b(FROM|JOIN)\s+dbo\.(?!sys)/i);
 
@@ -203,6 +290,15 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineForeignKeyCount = [...baseline.matchAll(/ADD CONSTRAINT \[[^\]]+\] FOREIGN KEY/g)].length;
     assert.equal((baselineEquivalence.match(/,N'NO_ACTION',N'NO_ACTION'\)/g) || []).length, baselineForeignKeyCount,
         "FK manifest must have one action row for every baseline FK, with no missing or duplicate entries");
+
+    const identityRows = [...baseline.matchAll(/^\s+\[([^\]]+)\]\s+[^\n]*IDENTITY\((\d+),(\d+)\)/gm)];
+    for (const [, column, seed, increment] of identityRows) {
+        const tableBlock = baselineTableBlocks.find(([, , definition]) => new RegExp(`^\\s+\\[${column}\\]`, "m").test(definition));
+        assert.ok(tableBlock, `identity column ${column} must belong to one baseline table`);
+        const table = tableBlock[1];
+        assert.ok(baselineEquivalence.includes(`(N'${table}',N'${column}',`), `identity manifest row missing for ${table}.${column}`);
+        assert.match(baselineEquivalence, new RegExp(`N'${column}'[^\\n]*,${seed},${increment},`), `identity seed/increment mismatch for ${table}.${column}`);
+    }
 
     for (const [, name, kind, physicalType, columns] of baseline.matchAll(/CONSTRAINT \[([^\]]+)\] (PRIMARY KEY|UNIQUE) (CLUSTERED|NONCLUSTERED) \(([^)]+)\)/g)) {
         // Find the enclosing CREATE TABLE block so the target table comes from the baseline definition.
@@ -232,6 +328,11 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     const baselineStandaloneIndexes = [...baseline.matchAll(/CREATE (?:CLUSTERED|NONCLUSTERED) INDEX \[([^\]]+)\]/g)].length;
     assert.equal((baselineEquivalence.match(/,0,N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',0,0\)/g) || []).length, baselineStandaloneIndexes,
         "index manifest must include every standalone baseline index exactly once");
+    const baselineIndexCount = [...baseline.matchAll(/CONSTRAINT \[[^\]]+\] (?:PRIMARY KEY|UNIQUE) (?:CLUSTERED|NONCLUSTERED) \(/g)].length + baselineStandaloneIndexes;
+    assert.equal([...baselineEquivalence.matchAll(/^\(N'[^']+',N'[^']+',(?:0|1),N'(?:CLUSTERED|NONCLUSTERED)',N'[^']+',(?:0|1),(?:0|1)\),?;?$/gm)].length,
+        baselineIndexCount, "index manifest must contain exactly one row for each baseline index");
+    assert.match(baselineEquivalence, /COUNT_BIG\(\*\) FROM ActualIndexes x/);
+    assert.match(baselineEquivalence, /x\.KeyColumns COLLATE DATABASE_DEFAULT=e\.KeyColumns COLLATE DATABASE_DEFAULT/);
 
     for (const [, table, definition] of baselineTableBlocks) {
         for (const [, column, , , declarationTail] of definition.matchAll(/^\s+\[([^\]]+)\]\s+([^\s(,]+)(?:\(([^)]*)\))?([^\n]*)/gm)) {
@@ -239,10 +340,15 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
             if (!constraint) continue;
             const [, name, baselineExpression] = constraint;
             const expectedCatalogExpression = `(${baselineExpression.trim()})`.replace(/'/g, "''");
-            assert.ok(baselineEquivalence.includes(`N'${name}'`), `default manifest should include baseline constraint ${name}`);
-            assert.ok(baselineEquivalence.includes(`N'${expectedCatalogExpression}'`), `default expression expectation should be mechanically derived from ${table}.${column}`);
+            const manifestRow = baselineEquivalence.match(new RegExp(`^\\(N'${table}',N'${column}',([^\\n]+)$`, "m"));
+            assert.ok(manifestRow, `default manifest row should exist for ${table}.${column}`);
+            assert.ok(manifestRow[1].includes(`N'${name}',N'${expectedCatalogExpression}'`),
+                `default name and expression should match the baseline declaration for ${table}.${column}`);
         }
     }
+    const baselineDefaultCount = [...baseline.matchAll(/CONSTRAINT \[[^\]]+\] DEFAULT /g)].length;
+    assert.equal((baselineEquivalence.match(/,N'DF__|,N'RefreshTokens_CreatedAt_df'/g) || []).length, baselineDefaultCount,
+        "default manifest must contain one entry for every default constraint");
 });
 
 test("RoleKey migration uses the exact filtered unique index and one guarded transaction", () => {
@@ -285,6 +391,77 @@ test("verification scripts contain read-only catalog and SELECT checks", () => {
     assert.match(postflight, /has_filter = 1/);
     assert.match(postflight, /is_unique = 1/);
     assert.match(postflight, /filter_definition/);
+});
+
+test("baseline equivalence normalizes catalog and manifest string comparisons", () => {
+    assert.match(
+        baselineEquivalence,
+        /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/
+    );
+    assert.match(baselineEquivalence, /a\.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.SourceTable COLLATE DATABASE_DEFAULT<>e\.SourceTable COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.TargetTable COLLATE DATABASE_DEFAULT<>e\.TargetTable COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.ColumnMapping COLLATE DATABASE_DEFAULT<>e\.ColumnMapping COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.DeleteAction COLLATE DATABASE_DEFAULT<>e\.DeleteAction COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.UpdateAction COLLATE DATABASE_DEFAULT<>e\.UpdateAction COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /a\.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
+    assert.match(baselineEquivalence, /a\.IncludeColumns,N''\) COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /fk\.name COLLATE DATABASE_DEFAULT FkName/);
+    assert.match(baselineEquivalence, /fk\.delete_referential_action_desc COLLATE DATABASE_DEFAULT DeleteAction/);
+    assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),x\.NormalizedActual\)<>CONVERT\(varbinary\(max\),x\.NormalizedExpected\)/);
+    assert.match(baselineEquivalence, /COLLATE DATABASE_DEFAULT/);
+});
+
+test("expression normalization strips only balanced redundant outer parentheses", () => {
+    assert.equal(normalizeOuterSqlExpression("  ( (([Balance] >= (0))) )  "), "[Balance] >= (0)");
+    assert.equal(normalizeOuterSqlExpression("\t(\r\n([Amount] > 0)\t)\n"), "[Amount] > 0");
+    assert.equal(normalizeOuterSqlExpression("((N'keep (these) spaces'))"), "N'keep (these) spaces'");
+    assert.equal(normalizeOuterSqlExpression("([Column (name)] = N'x''(y)')"), "[Column (name)] = N'x''(y)'");
+    assert.equal(normalizeOuterSqlExpression('("Column (name)" = "Other (name)")'), '"Column (name)" = "Other (name)"');
+
+    const expected = normalizeOuterSqlExpression("([Amount] > 0) OR ([Amount] < 10)");
+    assert.notEqual(expected, normalizeOuterSqlExpression("([Amount] > 0) AND ([Amount] < 10)"));
+    assert.notEqual(normalizeOuterSqlExpression("(N'EGP')"), normalizeOuterSqlExpression("(N'USD')"));
+    assert.notEqual(normalizeOuterSqlExpression("([Amount] > (0))"), normalizeOuterSqlExpression("([Amount] >= (0))"));
+});
+
+test("index matching uses full generated PK/UQ structure and rejects ambiguity", () => {
+    const expected = {
+        table: "Accounts", name: "PK__Accounts__baseline_name", unique: true, type: "CLUSTERED",
+        keys: ["AccountID"], directions: ["ASC"], includes: [], filter: null,
+        isPrimaryKey: true, isUniqueConstraint: false, disabled: false, hypothetical: false
+    };
+    const actual = { ...expected, name: "PK__Accounts__different_hash" };
+    assert.equal(matchManifestIndex(expected, [actual]).status, "match");
+    for (const change of [
+        { keys: ["OtherID"] }, { directions: ["DESC"] }, { unique: false }, { type: "NONCLUSTERED" },
+        { isPrimaryKey: false }, { isUniqueConstraint: true }, { includes: ["CreatedAt"] },
+        { filter: "[AccountID] IS NOT NULL" }, { disabled: true }, { hypothetical: true }
+    ]) {
+        assert.equal(matchManifestIndex(expected, [{ ...actual, ...change }]).status, "missing");
+    }
+    assert.equal(matchManifestIndex(expected, [actual, { ...actual, name: "PK__Accounts__duplicate" }]).status, "duplicate");
+
+    const explicit = { ...expected, name: "IX_Accounts_Explicit" };
+    assert.equal(matchManifestIndex(explicit, [{ ...explicit, name: "IX_Accounts_Renamed" }]).status, "missing");
+    assert.equal(matchManifestIndex(explicit, [{ ...explicit, keys: ["OtherID"] }]).status, "structural-difference");
+});
+
+test("baseline equivalence detects duplicate structural candidates and unexpected indexes", () => {
+    assert.match(baselineEquivalence, /FROM ActualIndexes a WHERE NOT EXISTS\(SELECT 1 FROM @ExpectedIndexes e/);
+    assert.match(baselineEquivalence, /a\.IsPrimaryKey=e\.IsPrimaryKey AND a\.IsUniqueConstraint=e\.IsUniqueConstraint/);
+    assert.match(baselineEquivalence, /a\.KeyColumns COLLATE DATABASE_DEFAULT=e\.KeyColumns COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /FULL JOIN ActualColumns/);
+    assert.match(baselineEquivalence, /FULL JOIN \(SELECT t\.name TableName FROM sys\.tables/);
+    assert.match(baselineEquivalence, /EXTRA TABLE/);
+    assert.match(baselineEquivalence, /EXTRA SCHEMA/);
+    assert.match(baselineEquivalence, /EXTRA INDEX/);
+    assert.match(baselineEquivalence, /EXTRA FOREIGN KEY/);
+    assert.match(baselineEquivalence, /EXTRA CHECK/);
+    assert.match(baselineEquivalence, /EXTRA DEFAULT/);
+    assert.match(baselineEquivalence, /EXTRA TRIGGER/);
 });
 
 const server = process.env.ROLEKEY_TEST_SQL_SERVER || "";
