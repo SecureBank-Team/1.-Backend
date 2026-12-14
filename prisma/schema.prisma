@@ -175,17 +175,20 @@ model RefreshTokens {
   @@index([UserID])
 }
 
+// Object names are mapped to the ones the password reset migration creates, so
+// the schema and the migration describe the same database and `migrate diff`
+// reports no renames.
 model PasswordResetTokens {
-  ResetTokenID BigInt    @id @default(autoincrement())
+  ResetTokenID BigInt    @id(map: "PK_PasswordResetTokens") @default(autoincrement())
   UserID       Int
-  TokenHash    String    @unique @db.VarChar(64)
+  TokenHash    String    @unique(map: "UQ_PasswordResetTokens_TokenHash") @db.VarChar(64)
   ExpiresAt    DateTime
-  CreatedAt    DateTime  @default(dbgenerated("sysdatetime()"))
+  CreatedAt    DateTime  @default(dbgenerated("sysdatetime()"), map: "DF_PasswordResetTokens_CreatedAt")
   UsedAt       DateTime?
 
-  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction)
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_PasswordResetTokens_Users")
 
-  @@index([UserID])
+  @@index([UserID], map: "IX_PasswordResetTokens_UserID")
 }
 
 // One row per customer per UTC day. The daily outflow limit is reserved with a
