@@ -69,6 +69,8 @@ model LoginAttempts {
   IsSuccessful Boolean
   AttemptTime  DateTime @default(dbgenerated("sysdatetime()"), map: "DF__LoginAtte__Attem__72C60C4A")
   Users        Users?   @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_LoginAttempts_Users")
+
+  @@index([Email, IsSuccessful, AttemptTime(sort: Desc)], map: "IX_LoginAttempts_Email_IsSuccessful_AttemptTime")
 }
 
 model Notifications {
