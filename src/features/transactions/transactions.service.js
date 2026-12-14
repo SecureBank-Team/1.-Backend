@@ -5,6 +5,7 @@ const { assertAccess } = require("../roles/authorization.guard");
 const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
 const { ROLE_KEYS } = require("../roles/role-keys");
 const { AUDIT_ACTIONS, writeAuditLog } = require("../audit-logs/audit-log.writer");
+const { createNotification } = require("../notifications/notifications.service");
 const {
     assertWithinTransactionLimit,
     ensureDailyOutflowCounter,
@@ -272,6 +273,18 @@ const buildTransferResponse = async (tx, transaction) => ({
 });
 
 // =====================================
+// Helper: Notify After Money Movement
+// =====================================
+// Notifications are best effort and start only after the money transaction has
+// committed, so a notification failure can never fail, roll back, or delay a
+// movement that already happened.
+const notifyMoneyMoved = (notification) => {
+    Promise.resolve()
+        .then(() => createNotification(notification))
+        .catch(() => {});
+};
+
+// =====================================
 // Deposit Service
 // =====================================
 const deposit = async (
@@ -409,7 +422,7 @@ const withdraw = async (
     await ensureDailyOutflowCounter(prisma, requester.userId);
 
     try {
-        return await runMoneyTransaction(async (tx) => {
+        const result = await runMoneyTransaction(async (tx) => {
 
             // 0. A retried request returns the transaction its key already created
             const replay = await findReplayTransaction(tx, storageKey);
@@ -506,6 +519,15 @@ const withdraw = async (
             // 9. Return the stored transaction and the caller's account
             return await buildWithdrawalResponse(tx, transaction);
         });
+
+        notifyMoneyMoved({
+            userId: requester.userId,
+            title: "Withdrawal completed",
+            message: `A withdrawal of ${withdrawalAmount.toString()} was made from your account.`,
+            notificationType: "TRANSACTION"
+        });
+
+        return result;
     } catch (error) {
         const replay = await replayAfterIdempotencyConflict(error, storageKey, buildWithdrawalResponse);
 
@@ -544,7 +566,7 @@ const transfer = async (
     await ensureDailyOutflowCounter(prisma, requester.userId);
 
     try {
-        return await runMoneyTransaction(async (tx) => {
+        const result = await runMoneyTransaction(async (tx) => {
 
             // 3. A retried request returns the transaction its key already created
             const replay = await findReplayTransaction(tx, storageKey);
@@ -711,6 +733,15 @@ const transfer = async (
             // 16. Return the stored transaction and both accounts
             return await buildTransferResponse(tx, transaction);
         });
+
+        notifyMoneyMoved({
+            userId: requester.userId,
+            title: "Transfer sent",
+            message: `A transfer of ${transferAmount.toString()} was sent from your account.`,
+            notificationType: "TRANSACTION"
+        });
+
+        return result;
     } catch (error) {
         const replay = await replayAfterIdempotencyConflict(error, storageKey, buildTransferResponse);
 
