@@ -66,11 +66,15 @@ model LoginAttempts {
   AttemptID    BigInt   @id(map: "PK__LoginAtt__891A6886A0A3EF03") @default(autoincrement())
   UserID       Int?
   Email        String   @db.NVarChar(150)
+  // The address the attempt came from. The lockout counts an email and address
+  // pair, so five wrong passwords cannot lock an account for its owner.
+  IpAddress    String?  @db.NVarChar(45)
   IsSuccessful Boolean
   AttemptTime  DateTime @default(dbgenerated("sysdatetime()"), map: "DF__LoginAtte__Attem__72C60C4A")
   Users        Users?   @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_LoginAttempts_Users")
 
   @@index([Email, IsSuccessful, AttemptTime(sort: Desc)], map: "IX_LoginAttempts_Email_IsSuccessful_AttemptTime")
+  @@index([Email, IpAddress, IsSuccessful, AttemptTime(sort: Desc)], map: "IX_LoginAttempts_Email_IpAddress_IsSuccessful_AttemptTime")
 }
 
 model Notifications {
@@ -141,24 +145,25 @@ model Transactions {
 }
 
 model Users {
-  UserID        Int             @id(map: "PK__Users__1788CCACBE5F6378") @default(autoincrement())
-  FullName      String          @db.NVarChar(100)
-  Email         String          @unique(map: "UQ__Users__A9D10534DB5DB19E") @db.NVarChar(150)
-  PasswordHash  String          @db.NVarChar(255)
-  Phone         String?         @db.NVarChar(20)
-  RoleID        Int
-  IsActive      Boolean         @default(true, map: "DF__Users__IsActive__7B5B524B")
-  CreatedAt     DateTime        @default(dbgenerated("sysdatetime()"), map: "DF__Users__CreatedAt__7C4F7684")
-  Accounts      Accounts[]
-  AuditLogs     AuditLogs[]
-  Beneficiaries Beneficiaries[]
-  Employees     Employees?
-  LoginAttempts LoginAttempts[]
-  Notifications Notifications[]
-  RefreshTokens RefreshTokens[]
-  PasswordResetTokens PasswordResetTokens[]
+  UserID               Int                    @id(map: "PK__Users__1788CCACBE5F6378") @default(autoincrement())
+  FullName             String                 @db.NVarChar(100)
+  Email                String                 @unique(map: "UQ__Users__A9D10534DB5DB19E") @db.NVarChar(150)
+  PasswordHash         String                 @db.NVarChar(255)
+  Phone                String?                @db.NVarChar(20)
+  RoleID               Int
+  IsActive             Boolean                @default(true, map: "DF__Users__IsActive__7B5B524B")
+  CreatedAt            DateTime               @default(dbgenerated("sysdatetime()"), map: "DF__Users__CreatedAt__7C4F7684")
+  Accounts             Accounts[]
+  AuditLogs            AuditLogs[]
+  Beneficiaries        Beneficiaries[]
+  Employees            Employees?
+  LoginAttempts        LoginAttempts[]
+  Notifications        Notifications[]
+  RefreshTokens        RefreshTokens[]
+  PasswordResetTokens  PasswordResetTokens[]
   DailyOutflowCounters DailyOutflowCounters[]
-  Roles         Roles           @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
+  DailyInflowCounters  DailyInflowCounters[]
+  Roles                Roles                  @relation(fields: [RoleID], references: [RoleID], onUpdate: NoAction, map: "FK_Users_Roles")
 }
 
 model RefreshTokens {
@@ -203,4 +208,19 @@ model DailyOutflowCounters {
   Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_DailyOutflowCounters_Users")
 
   @@id([UserID, OutflowDate], map: "PK_DailyOutflowCounters")
+}
+
+// One row per customer per UTC day for money coming in. The daily inbound limit
+// is reserved with a single conditional UPDATE against this row, for the same
+// reason the outflow counter exists: a deposit is a simulated top-up with no
+// payment behind it, so the cap is what bounds it.
+model DailyInflowCounters {
+  UserID      Int
+  InflowDate  DateTime @db.Date
+  TotalAmount Decimal  @default(0, map: "DF_DailyInflowCounters_TotalAmount") @db.Decimal(19, 4)
+  UpdatedAt   DateTime @default(dbgenerated("sysdatetime()"), map: "DF_DailyInflowCounters_UpdatedAt")
+
+  Users Users @relation(fields: [UserID], references: [UserID], onDelete: NoAction, onUpdate: NoAction, map: "FK_DailyInflowCounters_Users")
+
+  @@id([UserID, InflowDate], map: "PK_DailyInflowCounters")
 }
