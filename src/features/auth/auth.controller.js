@@ -1,5 +1,6 @@
 
 const authService = require("./auth.service");
+const { getRequestContext } = require("../../utils/request-context");
 const {
     createCsrfToken,
     readRefreshCookie,
@@ -31,12 +32,14 @@ const handleError = (res, error, defaultMessage) => {
 // =====================================
 const register = async (req, res) => {
     try {
-        const result = await authService.register(req.body || {});
+        // The answer never says whether the address was free: it is the same
+        // status and the same body either way, and it carries no account data,
+        // so registration cannot be used to test addresses in bulk.
+        await authService.register(req.body || {});
 
         return res.status(201).json({
             success: true,
-            message: "User registered successfully",
-            user: result
+            message: "Registration received. If this email can be registered, you can now sign in."
         });
 
     } catch (error) {
@@ -57,7 +60,10 @@ const login = async (req, res) => {
 
         const result = await authService.login({
             Email,
-            Password
+            Password,
+            // Used only to key the lockout to this address, so five wrong
+            // passwords cannot lock an account for everyone else.
+            IpAddress: getRequestContext().ipAddress || null
         });
 
         // The refresh token leaves in an httpOnly cookie and never in the body, so

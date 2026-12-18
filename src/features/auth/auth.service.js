@@ -7,6 +7,7 @@ const defaultAuthRepository = require("./auth.repository");
 const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
 const { writeAuditLog } = require("../audit-logs/audit-log.writer");
 const { deliverPasswordResetToken } = require("./password-reset.delivery");
+const { validatePassword } = require("./password-policy");
 const SUPPORTED_ROLE_KEYS = new Set(["ADMIN", "CUSTOMER", "AUDITOR"]);
 
 const createAuthService = (dependencies = {}) => {
@@ -99,22 +100,6 @@ const normalizeEmail = (email) => {
 };
 
 // =====================================
-// Validate Password
-// =====================================
-const validatePassword = (password) => {
-    if (
-        typeof password !== "string" ||
-        password.length < 8 ||
-        Buffer.byteLength(password, "utf8") > 72
-    ) {
-        throw createError(
-            "Password must be at least 8 characters and no more than 72 UTF-8 bytes",
-            400
-        );
-    }
-};
-
-// =====================================
 // Token Helpers
 // =====================================
 const generateAccessToken = (user) => {
@@ -157,12 +142,13 @@ const hashToken = (token) => {
 // =====================================
 // Record Login Attempt
 // =====================================
-const recordLoginAttempt = async (userId, email, isSuccessful) => {
+const recordLoginAttempt = async (userId, email, isSuccessful, ipAddress) => {
     try {
         await authRepository.createLoginAttempt({
             userId,
             email,
-            isSuccessful
+            isSuccessful,
+            ipAddress
         });
 
         return true;
@@ -180,7 +166,7 @@ const recordLoginAttempt = async (userId, email, isSuccessful) => {
 // Check Account Lockout
 // Uses SQL Server time to avoid timezone mismatch
 // =====================================
-const getAccountLockStatus = async (email) => {
+const getAccountLockStatus = async (email, ipAddress) => {
     const result = await prisma.$queryRaw`
         WITH LastSuccess AS (
             SELECT MAX(AttemptTime) AS LastSuccessfulTime
@@ -196,6 +182,10 @@ const getAccountLockStatus = async (email) => {
             CROSS JOIN LastSuccess
             WHERE LoginAttempts.Email = ${email}
               AND LoginAttempts.IsSuccessful = 0
+              AND (
+                  (${ipAddress} IS NULL AND LoginAttempts.IpAddress IS NULL)
+                  OR LoginAttempts.IpAddress = ${ipAddress}
+              )
               AND LoginAttempts.AttemptTime >=
                   DATEADD(
                       MINUTE,
@@ -254,8 +244,13 @@ const getAccountLockStatus = async (email) => {
 // =====================================
 // Check If Login Is Allowed
 // =====================================
-const checkLoginLockout = async (email) => {
-    const lockStatus = await getAccountLockStatus(email);
+// The lockout is keyed on the email and the address the attempts came from.
+// Keyed on the email alone, anyone could lock any account out of the product by
+// sending five wrong passwords for it, which is a denial of service that needs
+// no account of its own. With both parts, an attacker only locks their own
+// address out; the per-IP limiter on /login bounds how fast one address can try.
+const checkLoginLockout = async (email, ipAddress) => {
+    const lockStatus = await getAccountLockStatus(email, ipAddress);
 
     if (lockStatus.isLocked) {
         const remainingMinutes = Math.ceil(
@@ -279,8 +274,8 @@ const checkLoginLockout = async (email) => {
 // =====================================
 // Handle Failed Login
 // =====================================
-const handleFailedLogin = async (userId, email) => {
-    await recordLoginAttempt(userId, email, false);
+const handleFailedLogin = async (userId, email, ipAddress) => {
+    await recordLoginAttempt(userId, email, false, ipAddress);
 
     await writeAuditLogSafely({
         userId,
@@ -290,7 +285,7 @@ const handleFailedLogin = async (userId, email) => {
         details: "Failed login attempt"
     });
 
-    await checkLoginLockout(email);
+    await checkLoginLockout(email, ipAddress);
 
     throw createError(
         "Invalid email or password",
@@ -320,7 +315,7 @@ const register = async ({
 
     const normalizedEmail = normalizeEmail(Email);
 
-    validatePassword(Password);
+    validatePassword(Password, { email: normalizedEmail, fullName: FullName });
 
     if (
         Phone !== undefined &&
@@ -367,7 +362,13 @@ const register = async ({
         });
     } catch (error) {
         if (error.code === "P2002") {
-            throw createError("Email already exists", 409);
+            // Answering "this address already exists" turns registration into a
+            // free user list: anyone can test addresses in bulk. A taken address
+            // now answers exactly like a created one, and the caller finds out at
+            // sign-in, where the reset flow gets them back into their account.
+            // The password is still hashed above, so both answers take the same
+            // bcrypt time.
+            return null;
         }
 
         throw error;
@@ -377,7 +378,7 @@ const register = async ({
 // =====================================
 // Login Service
 // =====================================
-const login = async ({ Email, Password }) => {
+const login = async ({ Email, Password, IpAddress }) => {
     validateTokenSecrets();
 
     const normalizedEmail = normalizeEmail(Email);
@@ -393,8 +394,8 @@ const login = async ({ Email, Password }) => {
         );
     }
 
-    // Check whether the account is temporarily locked
-    await checkLoginLockout(normalizedEmail);
+    // Check whether the account is temporarily locked for this address pair
+    await checkLoginLockout(normalizedEmail, IpAddress || null);
 
     const user = await authRepository.findUserByEmail(
         normalizedEmail
@@ -407,7 +408,8 @@ const login = async ({ Email, Password }) => {
 
         await handleFailedLogin(
             user ? user.UserID : null,
-            normalizedEmail
+            normalizedEmail,
+            IpAddress || null
         );
     }
 
@@ -419,7 +421,8 @@ const login = async ({ Email, Password }) => {
     if (!isPasswordValid) {
         await handleFailedLogin(
             user.UserID,
-            normalizedEmail
+            normalizedEmail,
+            IpAddress || null
         );
     }
 
@@ -446,7 +449,8 @@ const login = async ({ Email, Password }) => {
     await recordLoginAttempt(
         user.UserID,
         normalizedEmail,
-        true
+        true,
+        IpAddress || null
     );
 
     await writeAuditLogSafely({
@@ -666,13 +670,13 @@ const changePassword = async (principal, { CurrentPassword, NewPassword } = {}) 
         throw createError("Current password is required", 400);
     }
 
-    validatePassword(NewPassword);
-
     const user = await authRepository.findUserById(userId);
 
     if (!user || !user.IsActive) {
         throw createError("User account is unavailable", 401);
     }
+
+    validatePassword(NewPassword, { email: user.Email, fullName: user.FullName });
 
     const isCurrentPasswordValid = await bcrypt.compare(
         CurrentPassword,
@@ -791,8 +795,6 @@ const resetPassword = async ({ Token, NewPassword } = {}) => {
         throw createError("Reset token is required", 400);
     }
 
-    validatePassword(NewPassword);
-
     const storedToken = await authRepository.findPasswordResetTokenByHash(
         hashToken(Token.trim())
     );
@@ -810,6 +812,8 @@ const resetPassword = async ({ Token, NewPassword } = {}) => {
     if (!user || !user.IsActive) {
         throw createError("User account is unavailable", 400);
     }
+
+    validatePassword(NewPassword, { email: user.Email, fullName: user.FullName });
 
     const passwordHash = await bcrypt.hash(NewPassword, 12);
     const now = new Date();

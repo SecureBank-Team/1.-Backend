@@ -280,7 +280,8 @@ const pruneLoginAttemptsIfDue = async (now = Date.now()) => {
 const createLoginAttempt = async ({
     userId,
     email,
-    isSuccessful
+    isSuccessful,
+    ipAddress
 }) => {
     await pruneLoginAttemptsIfDue();
 
@@ -288,7 +289,8 @@ const createLoginAttempt = async ({
         data: {
             UserID: userId,
             Email: email,
-            IsSuccessful: isSuccessful
+            IsSuccessful: isSuccessful,
+            IpAddress: ipAddress || null
         }
     });
 };
