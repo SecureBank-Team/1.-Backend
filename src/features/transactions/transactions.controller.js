@@ -194,12 +194,16 @@ const transferController = async (req, res) => {
 // =====================================
 const getTransactionsController = async (req, res) => {
     try {
-        const transactions = await getTransactions(req.user);
+        const { transactions, pagination } = await getTransactions(req.user, {
+            page: req.query ? req.query.page : undefined,
+            limit: req.query ? req.query.limit : undefined
+        });
 
         return res.status(200).json({
             success: true,
             message: "Transactions retrieved successfully",
             count: transactions.length,
+            pagination,
             data: serializeData(transactions)
         });
 

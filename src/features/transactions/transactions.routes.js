@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const { authenticateToken } = require("../auth/auth.middleware");
+const { moneyMovementLimiter } = require("./transactions.limiter");
 const { authorizeOperation } = require("../roles/roles.middleware");
 
 const {
@@ -16,6 +17,7 @@ const {
 // Deposit
 router.post(
     "/deposit",
+    moneyMovementLimiter,
     authenticateToken,
     authorizeOperation({ operation: "transactions:deposit", action: "deposit", permission: "MakeDeposit" }),
     depositController
@@ -24,6 +26,7 @@ router.post(
 // Withdrawal
 router.post(
     "/withdraw",
+    moneyMovementLimiter,
     authenticateToken,
     authorizeOperation({ operation: "transactions:withdraw", action: "withdraw", permission: "MakeWithdrawal" }),
     withdrawController
@@ -32,6 +35,7 @@ router.post(
 // Transfer Route
 router.post(
     "/transfer",
+    moneyMovementLimiter,
     authenticateToken,
     authorizeOperation({ operation: "transactions:transfer", action: "transfer", permission: "MakeTransfer" }),
     transferController

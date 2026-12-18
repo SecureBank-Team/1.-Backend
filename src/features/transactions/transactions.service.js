@@ -9,7 +9,9 @@ const { createNotification } = require("../notifications/notifications.service")
 const {
     assertWithinTransactionLimit,
     ensureDailyOutflowCounter,
-    reserveDailyOutflow
+    reserveDailyOutflow,
+    ensureDailyInflowCounter,
+    reserveDailyInflow
 } = require("./transaction-limits");
 
 const MAX_ACCOUNT_BALANCE = new Prisma.Decimal("999999999999999.9999");
@@ -113,6 +115,27 @@ const validateDescription = (description, fallback) => {
     return description.trim() || fallback;
 };
 
+const sameId = (left, right) => {
+    if (left === null || left === undefined) return right === null || right === undefined;
+    if (right === null || right === undefined) return false;
+    return String(left) === String(right);
+};
+
+// An admin may credit any account (that is how a support top-up works), but
+// money may only leave an account its owner controls. Without this rule a
+// stolen admin session can empty every customer account in one request, which
+// is the difference between a compromised staff account and a run on the bank.
+// Cross-account payouts need a second administrator to approve them, which is
+// the maker-checker follow-up recorded in the README.
+const assertAdminMayDebit = (account, requester) => {
+    if (requester.roleKey === ROLE_KEYS.ADMIN && !sameId(account.UserID, requester.userId)) {
+        throw createError(
+            "Administrators cannot move money out of another user's account; a second administrator has to approve that payout",
+            403
+        );
+    }
+};
+
 // =====================================
 // Helper: Check Account Ownership
 // =====================================
@@ -189,8 +212,10 @@ const SENDER_ACCOUNT_SELECT = {
     AccountStatus: true
 };
 
+// The recipient is identified by its account number. Its internal AccountID is
+// the handle the API itself uses, so returning it lets a caller address accounts
+// it was never given.
 const COUNTERPARTY_ACCOUNT_SELECT = {
-    AccountID: true,
     AccountNumber: true,
     AccountStatus: true
 };
@@ -233,16 +258,41 @@ const findReplayTransaction = async (tx, storageKey) => {
     });
 };
 
+// A key identifies one request, not one moment. Returning the first request's
+// result for a later one that names a different account, amount or type used to
+// make the second request look successful when nothing had happened, so the two
+// have to match before the stored result is replayed. A field the caller could
+// not know before the request was sent is passed as undefined and left out.
+const sameIdOrUncompared = (left, right) => right === undefined || sameId(left, right);
+
+const assertReplayMatchesRequest = (replay, expected) => {
+    const matches = replay.TransactionType === expected.TransactionType &&
+        sameIdOrUncompared(replay.FromAccountID, expected.FromAccountID) &&
+        sameIdOrUncompared(replay.ToAccountID, expected.ToAccountID) &&
+        new Prisma.Decimal(replay.Amount).equals(new Prisma.Decimal(expected.Amount));
+
+    if (!matches) {
+        throw createError(
+            "Idempotency-Key was already used for a different request",
+            422
+        );
+    }
+};
+
 // Two concurrent requests can pass the replay check together. The unique index
 // then rejects the second insert, so the winner's transaction is returned
 // instead of an error.
-const replayAfterIdempotencyConflict = async (error, storageKey, buildResponse) => {
+const replayAfterIdempotencyConflict = async (error, storageKey, buildResponse, expected) => {
     if (!storageKey || error?.code !== "P2002") return null;
 
     return await prisma.$transaction(async (tx) => {
         const replay = await findReplayTransaction(tx, storageKey);
 
-        return replay ? await buildResponse(tx, replay) : null;
+        if (!replay) return null;
+
+        assertReplayMatchesRequest(replay, expected);
+
+        return await buildResponse(tx, replay);
     });
 };
 
@@ -301,6 +351,17 @@ const deposit = async (
     const depositAmount = validateAmount(amount, "deposit");
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
+    const depositRequest = {
+        TransactionType: "Deposit",
+        FromAccountID: null,
+        ToAccountID: normalizedAccountId,
+        Amount: depositAmount
+    };
+
+    // The daily inbound counter row has to exist before the amount can be
+    // reserved, for the same reason the outflow row does.
+    await ensureDailyInflowCounter(prisma, requester.userId);
+
     try {
         return await runMoneyTransaction(async (tx) => {
 
@@ -308,6 +369,7 @@ const deposit = async (
             const replay = await findReplayTransaction(tx, storageKey);
 
             if (replay) {
+                assertReplayMatchesRequest(replay, depositRequest);
                 return await buildDepositResponse(tx, replay);
             }
 
@@ -336,8 +398,11 @@ const deposit = async (
                 throw createError("Deposit would exceed the maximum supported account balance", 409);
             }
 
-            // Limits are enforced before any money moves
+            // Limits are enforced before any money moves. A deposit is a
+            // simulated top-up with no payment behind it, so the daily inbound
+            // cap is what keeps a repeated request from minting a balance.
             assertWithinTransactionLimit(depositAmount);
+            await reserveDailyInflow(tx, requester.userId, depositAmount);
 
             // 4. Update balance only if the account is still active and under the ceiling
             const updateResult = await tx.accounts.updateMany({
@@ -391,7 +456,7 @@ const deposit = async (
             return await buildDepositResponse(tx, transaction);
         });
     } catch (error) {
-        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildDepositResponse);
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildDepositResponse, depositRequest);
 
         if (replay) return replay;
 
@@ -416,6 +481,13 @@ const withdraw = async (
     const withdrawalAmount = validateAmount(amount, "withdrawal");
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
+    const withdrawalRequest = {
+        TransactionType: "Withdrawal",
+        FromAccountID: normalizedAccountId,
+        ToAccountID: null,
+        Amount: withdrawalAmount
+    };
+
     // The daily counter row has to exist before the amount can be reserved, and
     // creating it outside the money transaction keeps a duplicate key race away
     // from a transaction that also moves balances.
@@ -428,6 +500,7 @@ const withdraw = async (
             const replay = await findReplayTransaction(tx, storageKey);
 
             if (replay) {
+                assertReplayMatchesRequest(replay, withdrawalRequest);
                 return await buildWithdrawalResponse(tx, replay);
             }
 
@@ -444,6 +517,8 @@ const withdraw = async (
                 principal,
                 "MakeWithdrawal", "transactions:withdraw", "withdraw"
             );
+
+            assertAdminMayDebit(account, requester);
 
             // 3. Check account status
             if (account.AccountStatus !== "Active") {
@@ -529,7 +604,7 @@ const withdraw = async (
 
         return result;
     } catch (error) {
-        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildWithdrawalResponse);
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildWithdrawalResponse, withdrawalRequest);
 
         if (replay) return replay;
 
@@ -560,6 +635,15 @@ const transfer = async (
     const transferAmount = validateAmount(amount, "transfer");
     const storageKey = buildIdempotencyStorageKey(idempotencyKey, requester.userId);
 
+    // The receiver's AccountID is only known once the account number resolves, so
+    // a replay compares the sender, the type and the amount, and resolves the
+    // receiver itself before trusting the stored result.
+    const transferRequest = {
+        TransactionType: "Transfer",
+        FromAccountID: normalizedFromAccountId,
+        Amount: transferAmount
+    };
+
     // The daily counter row has to exist before the amount can be reserved, and
     // creating it outside the money transaction keeps a duplicate key race away
     // from a transaction that also moves balances.
@@ -572,6 +656,16 @@ const transfer = async (
             const replay = await findReplayTransaction(tx, storageKey);
 
             if (replay) {
+                const replayReceiver = await tx.accounts.findUnique({
+                    where: { AccountNumber: normalizedToAccountNumber },
+                    select: { AccountID: true }
+                });
+
+                assertReplayMatchesRequest(replay, {
+                    ...transferRequest,
+                    ToAccountID: replayReceiver ? replayReceiver.AccountID : null
+                });
+
                 return await buildTransferResponse(tx, replay);
             }
 
@@ -588,6 +682,8 @@ const transfer = async (
                 principal,
                 "MakeTransfer", "transactions:transfer", "transfer"
             );
+
+            assertAdminMayDebit(sender, requester);
 
             // 6. Find the receiver by account number. Customers never handle
             // internal account IDs, and a miss answers generically.
@@ -743,7 +839,7 @@ const transfer = async (
 
         return result;
     } catch (error) {
-        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildTransferResponse);
+        const replay = await replayAfterIdempotencyConflict(error, storageKey, buildTransferResponse, transferRequest);
 
         if (replay) return replay;
 
@@ -752,9 +848,53 @@ const transfer = async (
 };
 
 // =====================================
+// History Pagination
+// =====================================
+// A customer's history is unbounded, so one busy account could pull every row it
+// ever had in a single response. The endpoint always pages: the caller can ask
+// for a smaller page, never a larger one than the maximum.
+const DEFAULT_HISTORY_PAGE_SIZE = 100;
+const MAX_HISTORY_PAGE_SIZE = 100;
+
+const parsePaginationValue = (value, { fallback, max, name }) => {
+    if (value === undefined || value === null || value === "") return fallback;
+
+    const text = String(value).trim();
+
+    if (!/^[0-9]+$/.test(text)) {
+        throw createError(`${name} must be a positive whole number`, 400);
+    }
+
+    const parsed = Number(text);
+
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+        throw createError(`${name} must be a positive whole number`, 400);
+    }
+
+    // Asking for more than the maximum gets the maximum instead of an error, so
+    // an old client asking for everything keeps working and stays bounded.
+    return Math.min(parsed, max);
+};
+
+const normalizePagination = ({ page, limit } = {}) => {
+    const pageNumber = parsePaginationValue(page, {
+        fallback: 1,
+        max: Number.MAX_SAFE_INTEGER,
+        name: "page"
+    });
+    const pageSize = parsePaginationValue(limit, {
+        fallback: DEFAULT_HISTORY_PAGE_SIZE,
+        max: MAX_HISTORY_PAGE_SIZE,
+        name: "limit"
+    });
+
+    return { page: pageNumber, limit: pageSize, skip: (pageNumber - 1) * pageSize };
+};
+
+// =====================================
 // Get Transactions Service
 // =====================================
-const getTransactions = async (principal) => {
+const getTransactions = async (principal, pagination = {}) => {
 
     const requester = validateRequester(principal);
     assertAccess(principal, { operation: "transactions:list", action: "list", permission: "ViewTransactions" });
@@ -790,18 +930,38 @@ const getTransactions = async (principal) => {
         ? { select: { AccountNumber: true } }
         : { select: { AccountID: true, AccountNumber: true } };
 
-    return await prisma.transactions.findMany({
-        where: whereCondition,
+    const { page, limit, skip } = normalizePagination(pagination);
 
-        include: {
-            Accounts_Transactions_FromAccountIDToAccounts: accountProjection,
-            Accounts_Transactions_ToAccountIDToAccounts: accountProjection
-        },
+    const [transactions, total] = await Promise.all([
+        prisma.transactions.findMany({
+            where: whereCondition,
 
-        orderBy: {
-            CreatedAt: "desc"
+            include: {
+                Accounts_Transactions_FromAccountIDToAccounts: accountProjection,
+                Accounts_Transactions_ToAccountIDToAccounts: accountProjection
+            },
+
+            orderBy: {
+                CreatedAt: "desc"
+            },
+
+            skip,
+            take: limit
+        }),
+
+        prisma.transactions.count({ where: whereCondition })
+    ]);
+
+    return {
+        transactions,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
+            hasMore: skip + transactions.length < total
         }
-    });
+    };
 };
 
 // =====================================
@@ -888,6 +1048,8 @@ const getTransactionById = async (
 // Export Services
 // =====================================
 module.exports = {
+    DEFAULT_HISTORY_PAGE_SIZE,
+    MAX_HISTORY_PAGE_SIZE,
     deposit,
     withdraw,
     transfer,

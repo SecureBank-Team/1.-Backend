@@ -1,9 +1,13 @@
 const { Prisma } = require("@prisma/client");
 
-// Deliberately conservative defaults; override with MAX_TRANSACTION_AMOUNT and
-// MAX_DAILY_OUTFLOW (both in the account currency).
+// Deliberately conservative defaults; override with MAX_TRANSACTION_AMOUNT,
+// MAX_DAILY_OUTFLOW and MAX_DAILY_INFLOW (all in the account currency).
 const DEFAULT_MAX_TRANSACTION_AMOUNT = "50000";
 const DEFAULT_MAX_DAILY_OUTFLOW = "100000";
+// A deposit here is a simulated top-up with no payment behind it, so the daily
+// inbound cap is what stops a customer from minting an unbounded balance by
+// repeating the request.
+const DEFAULT_MAX_DAILY_INFLOW = "50000";
 
 const AMOUNT_PATTERN = /^\d+(\.\d{1,4})?$/;
 
@@ -36,7 +40,8 @@ const readLimit = (name, fallback) => {
 
 const getLimits = () => ({
     maxTransactionAmount: readLimit("MAX_TRANSACTION_AMOUNT", DEFAULT_MAX_TRANSACTION_AMOUNT),
-    maxDailyOutflow: readLimit("MAX_DAILY_OUTFLOW", DEFAULT_MAX_DAILY_OUTFLOW)
+    maxDailyOutflow: readLimit("MAX_DAILY_OUTFLOW", DEFAULT_MAX_DAILY_OUTFLOW),
+    maxDailyInflow: readLimit("MAX_DAILY_INFLOW", DEFAULT_MAX_DAILY_INFLOW)
 });
 
 // The daily window is the UTC day so every instance agrees on the boundary.
@@ -58,35 +63,35 @@ const assertWithinTransactionLimit = (amount) => {
 };
 
 // =====================================
-// Daily Outflow Counter
+// Daily Counters
 // =====================================
-// The daily limit is enforced with one row per customer per UTC day instead of a
-// sum over Transactions. Reserving an amount is a single conditional UPDATE, so
-// two concurrent requests cannot both read the same total and both pass: SQL
-// Server serialises the two writers on the counter row itself.
+// Both daily limits are enforced with one row per customer per UTC day instead
+// of a sum over Transactions. Reserving an amount is a single conditional
+// UPDATE, so two concurrent requests cannot both read the same total and both
+// pass: SQL Server serialises the two writers on the counter row itself.
 //
 // SERIALIZABLE on the whole money transaction gives the same guarantee, but the
 // daily total query has no supporting index in this schema, so its range locks
 // would fall on a scan of Transactions and block every money write in the
-// system. The counter keeps the contention to one row per customer.
-const dailyOutflowKey = (userId) => ({
+// system. A counter keeps the contention to one row per customer.
+const dailyCounterKey = (userId, dateField) => ({
     UserID: Number(userId),
-    OutflowDate: startOfUtcDay()
+    [dateField]: startOfUtcDay()
 });
 
-const dailyOutflowExceeded = (maxDailyOutflow) => createError(
-    `Daily outflow limit of ${maxDailyOutflow.toString()} would be exceeded`,
+const dailyLimitExceeded = (label, limit) => createError(
+    `${label} limit of ${limit.toString()} would be exceeded`,
     409
 );
 
 // Called before the money transaction starts. The row has to exist before the
 // amount can be reserved, and creating it outside the money transaction means a
 // duplicate key race can never poison a transaction that also moves balances.
-const ensureDailyOutflowCounter = async (client, userId) => {
+const ensureDailyCounter = async (client, delegateName, key) => {
     try {
-        await client.dailyOutflowCounters.create({
+        await client[delegateName].create({
             data: {
-                ...dailyOutflowKey(userId),
+                ...key,
                 TotalAmount: new Prisma.Decimal(0)
             }
         });
@@ -100,35 +105,58 @@ const ensureDailyOutflowCounter = async (client, userId) => {
 // One statement reserves the amount: the row is only incremented when the new
 // total stays inside the limit, and the condition and the increment are applied
 // by the same UPDATE.
-const reserveDailyOutflow = async (tx, userId, amount) => {
-    const { maxDailyOutflow } = getLimits();
+const reserveDailyTotal = async (tx, { delegateName, key, amount, limit, label }) => {
     const value = new Prisma.Decimal(amount);
 
-    if (value.greaterThan(maxDailyOutflow)) {
-        throw dailyOutflowExceeded(maxDailyOutflow);
+    if (value.greaterThan(limit)) {
+        throw dailyLimitExceeded(label, limit);
     }
 
-    const reserved = await tx.dailyOutflowCounters.updateMany({
+    const reserved = await tx[delegateName].updateMany({
         where: {
-            ...dailyOutflowKey(userId),
-            TotalAmount: { lte: maxDailyOutflow.minus(value) }
+            ...key,
+            TotalAmount: { lte: limit.minus(value) }
         },
         data: {
             TotalAmount: { increment: value }
         }
     });
 
-    // A missing counter row lands here too, which fails closed: the outflow is
+    // A missing counter row lands here too, which fails closed: the movement is
     // refused rather than allowed with no limit applied.
     if (reserved.count !== 1) {
-        throw dailyOutflowExceeded(maxDailyOutflow);
+        throw dailyLimitExceeded(label, limit);
     }
 };
+
+const ensureDailyOutflowCounter = (client, userId) =>
+    ensureDailyCounter(client, "dailyOutflowCounters", dailyCounterKey(userId, "OutflowDate"));
+
+const reserveDailyOutflow = (tx, userId, amount) => reserveDailyTotal(tx, {
+    delegateName: "dailyOutflowCounters",
+    key: dailyCounterKey(userId, "OutflowDate"),
+    amount,
+    limit: getLimits().maxDailyOutflow,
+    label: "Daily outflow"
+});
+
+const ensureDailyInflowCounter = (client, userId) =>
+    ensureDailyCounter(client, "dailyInflowCounters", dailyCounterKey(userId, "InflowDate"));
+
+const reserveDailyInflow = (tx, userId, amount) => reserveDailyTotal(tx, {
+    delegateName: "dailyInflowCounters",
+    key: dailyCounterKey(userId, "InflowDate"),
+    amount,
+    limit: getLimits().maxDailyInflow,
+    label: "Daily inflow"
+});
 
 module.exports = {
     getLimits,
     startOfUtcDay,
     ensureDailyOutflowCounter,
     reserveDailyOutflow,
+    ensureDailyInflowCounter,
+    reserveDailyInflow,
     assertWithinTransactionLimit
 };
