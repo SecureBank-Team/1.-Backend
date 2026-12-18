@@ -24,7 +24,8 @@ const captureQueries = async (callback) => {
 
     prisma.transactions = {
         findMany: async (args) => { queries.push(args); return []; },
-        findFirst: async (args) => { queries.push(args); return { TransactionID: 11n }; }
+        findFirst: async (args) => { queries.push(args); return { TransactionID: 11n }; },
+        count: async (args) => { queries.push(args); return 0; }
     };
 
     try {
@@ -70,6 +71,7 @@ test("no history projection returns another user's UserID", async () => {
         await transactionsService.getTransactions(auditor);
 
         for (const query of queries) {
+            if (!query.include) continue;
             assert.equal(JSON.stringify(query.include).includes("UserID"), false);
         }
     });
@@ -93,5 +95,52 @@ test("an auditor still gets the account ID it needs to join audit rows", async (
         assert.deepEqual(queries[0].include.Accounts_Transactions_FromAccountIDToAccounts, {
             select: { AccountID: true, AccountNumber: true }
         });
+    });
+});
+
+// The history endpoint used to return every row a customer ever had. It now
+// always pages, so the page size has to be on the query and capped.
+test("history pages with a bounded page size", async () => {
+    await captureQueries(async (queries) => {
+        const result = await transactionsService.getTransactions(customer, { page: "2", limit: "25" });
+        const query = queries.find((entry) => entry.take !== undefined);
+
+        assert.equal(query.take, 25);
+        assert.equal(query.skip, 25);
+        assert.equal(result.pagination.page, 2);
+        assert.equal(result.pagination.limit, 25);
+    });
+});
+
+test("history never asks for more than the maximum page size", async () => {
+    await captureQueries(async (queries) => {
+        const result = await transactionsService.getTransactions(customer, { limit: "5000" });
+        const query = queries.find((entry) => entry.take !== undefined);
+
+        assert.equal(query.take, transactionsService.MAX_HISTORY_PAGE_SIZE);
+        assert.equal(result.pagination.limit, transactionsService.MAX_HISTORY_PAGE_SIZE);
+    });
+});
+
+test("history pages by default so the query is always bounded", async () => {
+    await captureQueries(async (queries) => {
+        await transactionsService.getTransactions(customer);
+        const query = queries.find((entry) => entry.take !== undefined);
+
+        assert.equal(query.take, transactionsService.DEFAULT_HISTORY_PAGE_SIZE);
+        assert.equal(query.skip, 0);
+    });
+});
+
+test("a page or limit that is not a whole number is refused", async () => {
+    await captureQueries(async () => {
+        await assert.rejects(
+            transactionsService.getTransactions(customer, { limit: "abc" }),
+            { statusCode: 400 }
+        );
+        await assert.rejects(
+            transactionsService.getTransactions(customer, { page: "0" }),
+            { statusCode: 400 }
+        );
     });
 });

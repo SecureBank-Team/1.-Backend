@@ -20,6 +20,15 @@ const withMethods = async (target, replacements, callback) => {
 
 // The daily outflow counter row is created on the client, outside the money
 // transaction, so these tests replace the delegate on the client itself.
+const stubDailyInflowCounter = (prisma) => {
+    const original = prisma.dailyInflowCounters;
+    const calls = { creates: 0 };
+    prisma.dailyInflowCounters = {
+        create: async () => { calls.creates += 1; return {}; }
+    };
+    return { calls, restore: () => { prisma.dailyInflowCounters = original; } };
+};
+
 const stubDailyOutflowCounter = (prisma) => {
     const original = prisma.dailyOutflowCounters;
     const calls = { creates: 0 };
@@ -112,6 +121,8 @@ test("transaction collections use relation ownership filters and unauthorized wr
     const originalFindMany = prisma.transactions.findMany;
     const originalTransaction = prisma.$transaction;
     prisma.transactions.findMany = async (query) => { calls.push(query); return []; };
+    const originalCount = prisma.transactions.count;
+    prisma.transactions.count = async () => 0;
     let transactionCalls = 0;
     prisma.$transaction = async (callback) => {
         transactionCalls += 1;
@@ -129,6 +140,7 @@ test("transaction collections use relation ownership filters and unauthorized wr
         assert.equal(transactionCalls, 0);
     } finally {
         prisma.transactions.findMany = originalFindMany;
+        prisma.transactions.count = originalCount;
         prisma.$transaction = originalTransaction;
     }
 });
@@ -439,16 +451,24 @@ test("a transfer refused by the daily counter moves no money", async () => {
     }
 });
 
-test("a deposit does not consume the daily outflow allowance", async () => {
+test("a deposit consumes the daily inbound allowance and not the outflow one", async () => {
     const prisma = require("../config/prisma");
     const service = require("../src/features/transactions/transactions.service");
     const original = prisma.$transaction;
-    const counter = stubDailyOutflowCounter(prisma);
+    const outflowCounter = stubDailyOutflowCounter(prisma);
+    const inflowCounter = stubDailyInflowCounter(prisma);
     const fixture = makeTransferTransaction();
-    let reservations = 0;
+    let outflowReservations = 0;
+    let inflowReservations = 0;
     fixture.tx.dailyOutflowCounters = {
         updateMany: async () => {
-            reservations += 1;
+            outflowReservations += 1;
+            return { count: 1 };
+        }
+    };
+    fixture.tx.dailyInflowCounters = {
+        updateMany: async () => {
+            inflowReservations += 1;
             return { count: 1 };
         }
     };
@@ -456,11 +476,14 @@ test("a deposit does not consume the daily outflow allowance", async () => {
     try {
         const result = await service.deposit("11", "5", null, customer);
         assert.equal(result.transaction.TransactionID, 9n);
-        assert.equal(reservations, 0);
-        assert.equal(counter.calls.creates, 0);
+        assert.equal(inflowReservations, 1, "a deposit reserves the daily inbound cap");
+        assert.equal(outflowReservations, 0, "a deposit does not consume the outflow allowance");
+        assert.equal(inflowCounter.calls.creates, 1, "the inbound counter row is created before the money moves");
+        assert.equal(outflowCounter.calls.creates, 0);
     } finally {
         prisma.$transaction = original;
-        counter.restore();
+        outflowCounter.restore();
+        inflowCounter.restore();
     }
 });
 
