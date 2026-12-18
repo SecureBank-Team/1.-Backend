@@ -5,6 +5,7 @@ require("dotenv").config();
 
 const prisma = require("./config/prisma");
 const { requestContextMiddleware, logRequestError } = require("./src/utils/request-context");
+const { apiLimiter } = require("./src/features/auth/auth.limiter");
 
 const usersRoutes = require("./src/features/users/users.routes");
 const authRoutes = require("./src/features/auth/auth.routes");
@@ -63,6 +64,10 @@ app.use(cors({
 }));
 
 app.use(express.json({ limit: "10kb" }));
+
+// A ceiling for the whole API. Per-route limiters stay on the expensive and
+// unauthenticated endpoints; this one makes sure no route is left with none.
+app.use("/api", apiLimiter);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/users", usersRoutes);
