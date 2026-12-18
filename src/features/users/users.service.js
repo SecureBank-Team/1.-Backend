@@ -5,6 +5,7 @@ const bcrypt = require("bcrypt");
 const { assertAccess } = require("../roles/authorization.guard");
 const { ROLE_KEYS } = require("../roles/role-keys");
 const { AUDIT_ACTIONS, writeAuditLogSafely } = require("../audit-logs/audit-log.writer");
+const { validatePassword } = require("../auth/password-policy");
 
 const checkOperation = (principal, operation, action) =>
     assertAccess(principal, { operation, action, permission: "ManageUsers" });
@@ -68,7 +69,7 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     if (
         typeof FullName !== "string" || !FullName.trim() || FullName.trim().length > 100 ||
         typeof Email !== "string" || !Email.trim() || Email.trim().length > 150 ||
-        typeof Password !== "string" || Password.length < 8 || Buffer.byteLength(Password, "utf8") > 72
+        typeof Password !== "string"
     ) {
         throw createError(
             "FullName, Email and Password are required",
@@ -82,6 +83,8 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     }
 
     const cleanEmail = normalizeEmail(Email);
+
+    validatePassword(Password, { email: cleanEmail, fullName: FullName });
 
     const existingUser =
         await usersRepository.findUserByEmail(cleanEmail);
