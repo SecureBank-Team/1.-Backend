@@ -18,7 +18,9 @@ const UNAPPLIED = [
     "20261212010000_transaction_idempotency_key",
     "20261212020000_password_reset_tokens",
     "20261212030000_daily_outflow_counters",
-    "20261214000000_login_attempts_lockout_index"
+    "20261214000000_login_attempts_lockout_index",
+    "20261215000000_daily_inflow_counters",
+    "20261215010000_login_attempts_ip_address"
 ];
 
 test("the unapplied migrations exist and are ordered after the baseline and RoleKey work", () => {
@@ -100,4 +102,25 @@ test("the login attempt index migration matches the schema index", () => {
 
     assert.match(schema, /@@index\(\[Email, IsSuccessful, AttemptTime\(sort: Desc\)\], map: "IX_LoginAttempts_Email_IsSuccessful_AttemptTime"\)/);
     assert.match(sql, /CREATE NONCLUSTERED INDEX \[IX_LoginAttempts_Email_IsSuccessful_AttemptTime\][\s\S]*\(\[Email\] ASC, \[IsSuccessful\] ASC, \[AttemptTime\] DESC\)/);
+});
+
+test("the daily inflow migration matches the schema and seeds only today", () => {
+    const sql = readMigration("20261215000000_daily_inflow_counters");
+
+    assert.match(schema, /model DailyInflowCounters \{[\s\S]*InflowDate  DateTime @db\.Date/);
+    assert.match(schema, /@@id\(\[UserID, InflowDate\], map: "PK_DailyInflowCounters"\)/);
+    assert.match(sql, /\[TotalAmount\] DECIMAL\(19,4\) NOT NULL CONSTRAINT \[DF_DailyInflowCounters_TotalAmount\] DEFAULT 0/);
+    assert.match(sql, /CONSTRAINT \[PK_DailyInflowCounters\] PRIMARY KEY CLUSTERED \(\[UserID\], \[InflowDate\]\)/);
+    assert.match(sql, /CAST\(SYSUTCDATETIME\(\) AS DATE\)/);
+    assert.match(sql, /\[TransactionType\] = N'Deposit'/);
+    assert.match(sql, /ON \[Account\]\.\[AccountID\] = \[Transaction\]\.\[ToAccountID\]/);
+});
+
+test("the login attempt address migration matches the schema column and index", () => {
+    const sql = readMigration("20261215010000_login_attempts_ip_address");
+
+    assert.match(schema, /IpAddress    String\?  @db\.NVarChar\(45\)/);
+    assert.match(schema, /@@index\(\[Email, IpAddress, IsSuccessful, AttemptTime\(sort: Desc\)\], map: "IX_LoginAttempts_Email_IpAddress_IsSuccessful_AttemptTime"\)/);
+    assert.match(sql, /ADD \[IpAddress\] NVARCHAR\(45\) NULL/);
+    assert.match(sql, /CREATE NONCLUSTERED INDEX \[IX_LoginAttempts_Email_IpAddress_IsSuccessful_AttemptTime\][\s\S]*\(\[Email\] ASC, \[IpAddress\] ASC, \[IsSuccessful\] ASC, \[AttemptTime\] DESC\)/);
 });
