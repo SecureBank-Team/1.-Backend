@@ -210,7 +210,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /a\.ColumnMapping COLLATE DATABASE_DEFAULT<>e\.ColumnMapping COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.TableName COLLATE DATABASE_DEFAULT<>e\.TableName COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /s\.name COLLATE DATABASE_DEFAULT=N'dbo'/);
-    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
+    assert.match(baselineEquivalence, /t\.name COLLATE DATABASE_DEFAULT=e\.TableName COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.CheckName/);
     assert.match(baselineEquivalence, /EXTRA TRIGGER/);
     assert.match(baselineEquivalence, /EXTRA OBJECT/);
