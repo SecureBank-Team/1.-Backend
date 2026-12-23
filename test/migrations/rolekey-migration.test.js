@@ -196,7 +196,7 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /a\.IsHypothetical<>0/);
     assert.match(baselineEquivalence, /i\.fill_factor AS \[FillFactor\]/);
     assert.match(baselineEquivalence, /a\.\[FillFactor\]<>0/);
-    assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,0)"),
+    assert.ok(baselineEquivalence.includes("(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1)"),
         "reference number key is a unique constraint in the baseline DDL");
     assert.match(baselineEquivalence, /KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /e\.IndexName COLLATE DATABASE_DEFAULT LIKE N'PK\[_\]\[_\]%'/);
