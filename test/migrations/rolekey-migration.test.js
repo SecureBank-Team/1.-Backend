@@ -82,8 +82,7 @@ function matchManifestIndex(expected, actualIndexes, allExpected = [expected]) {
     if (candidates.length > 1) return { status: "duplicate", candidates };
     if (candidates.length === 0) return { status: "missing", candidates };
     if (consumers.length !== candidates.length) return { status: "ambiguous", candidates };
-    if (!coreMatches(candidates[0])) return { status: "structural-difference", candidates };
-    return { status: "match", candidates };
+    if (!coreMatches(candidates[0], expected)) return { status: "structural-difference", candidates };    return { status: "match", candidates };
 }
 
 const expectedCheckNames = [
