@@ -406,8 +406,8 @@ test("baseline equivalence normalizes catalog and manifest string comparisons", 
     assert.match(baselineEquivalence, /a\.UpdateAction COLLATE DATABASE_DEFAULT<>e\.UpdateAction COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.KeyDirections COLLATE DATABASE_DEFAULT LIKE N'%DESC%'/);
     assert.match(baselineEquivalence, /a\.IncludeColumns,N''\) COLLATE DATABASE_DEFAULT<>N'' COLLATE DATABASE_DEFAULT/);
-    assert.match(baselineEquivalence, /e\.TableName COLLATE DATABASE_DEFAULT=t\.name COLLATE DATABASE_DEFAULT/);
-    assert.match(baselineEquivalence, /fk\.name COLLATE DATABASE_DEFAULT FkName/);
+       assert.match(baselineEquivalence, /t\.name COLLATE DATABASE_DEFAULT=e\.TableName COLLATE DATABASE_DEFAULT/);             
+        assert.match(baselineEquivalence, /fk\.name COLLATE DATABASE_DEFAULT FkName/);
     assert.match(baselineEquivalence, /fk\.delete_referential_action_desc COLLATE DATABASE_DEFAULT DeleteAction/);
     assert.match(baselineEquivalence, /CONVERT\(varbinary\(max\),x\.NormalizedActual\)<>CONVERT\(varbinary\(max\),x\.NormalizedExpected\)/);
     assert.match(baselineEquivalence, /COLLATE DATABASE_DEFAULT/);
