@@ -369,8 +369,8 @@ test("migration resolves role and permission rows by normalized names, never see
 });
 
 test("migration reconciles only Customer and Auditor and asserts unchanged Admin and unmanaged links", () => {
-    assert.match(migration, /r\.RoleKey = N'CUSTOMER'/);
-    assert.match(migration, /r\.RoleKey = N'AUDITOR'/);
+    assert.match(migration, /UPPER\(LTRIM\(RTRIM\(r\.RoleName\)\)\) COLLATE DATABASE_DEFAULT = N'CUSTOMER'/);
+    assert.match(migration, /UPPER\(LTRIM\(RTRIM\(r\.RoleName\)\)\) COLLATE DATABASE_DEFAULT = N'AUDITOR'/);
     assert.match(migration, /@AdminPermissionsBefore/);
     assert.match(migration, /@UnmanagedPermissionsBefore/);
     assert.match(migration, /@UsersBefore/);
