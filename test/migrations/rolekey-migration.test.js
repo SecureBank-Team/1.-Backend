@@ -175,8 +175,8 @@ test("baseline equivalence gate statically covers the baseline catalog and stays
     assert.match(baselineEquivalence, /DECLARE @ExpectedIndexes TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedForeignKeys TABLE/);
     assert.match(baselineEquivalence, /DECLARE @ExpectedChecks TABLE/);
-    assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/);
-    assert.match(baselineEquivalence, /Baseline equivalence is restricted to SecureBankDB_MigrationTest/);
+       assert.match(baselineEquivalence, /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'db87008'\)/);
+        assert.match(baselineEquivalence, /Baseline equivalence is restricted to db87008/);
     assert.match(baselineEquivalence, /THROW 51220/);
     assert.match(baselineEquivalence, /c\.default_object_id DefaultObjectId/);
     assert.match(baselineEquivalence, /DefaultObjectId<>0/);
@@ -395,7 +395,7 @@ test("verification scripts contain read-only catalog and SELECT checks", () => {
 test("baseline equivalence normalizes catalog and manifest string comparisons", () => {
     assert.match(
         baselineEquivalence,
-        /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'SecureBankDB_MigrationTest'\)/
+        /CONVERT\(varbinary\(256\),DB_NAME\(\)\) <> CONVERT\(varbinary\(256\),N'db87008'\)/
     );
     assert.match(baselineEquivalence, /a\.SourceSchema COLLATE DATABASE_DEFAULT<>N'dbo' COLLATE DATABASE_DEFAULT/);
     assert.match(baselineEquivalence, /a\.SourceTable COLLATE DATABASE_DEFAULT<>e\.SourceTable COLLATE DATABASE_DEFAULT/);
