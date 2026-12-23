@@ -4,6 +4,7 @@ const defaultBcrypt = require("bcrypt");
 const defaultJwt = require("jsonwebtoken");
 const defaultCrypto = require("crypto");
 const defaultAuthRepository = require("./auth.repository");
+const sendPasswordResetEmail = require("../../services/email.service");
 
 const SUPPORTED_ROLE_KEYS = new Set([
     "ADMIN",
@@ -880,7 +881,11 @@ const createAuthService = (dependencies = {}) => {
     };
 };
 
+const authService = createAuthService({
+    sendPasswordResetEmail
+});
+
 module.exports = {
-    ...createAuthService(),
+    ...authService,
     createAuthService
 };
