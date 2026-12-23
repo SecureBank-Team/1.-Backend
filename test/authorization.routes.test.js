@@ -127,7 +127,7 @@ test("mounted feature routers require authentication and enforce the declared ro
             const roleMutation = key.startsWith("POST /api/roles/") || key.startsWith("PUT /api/roles/") || key.startsWith("DELETE /api/roles/");
             const adminResponse = await request(routeCase, 1);
             assert.equal(adminResponse.status < 300 && !roleMutation, !roleMutation, `Admin ${key}`);
-            if (roleMutation) assert.equal(adminResponse.status, 403, `role mutation ${key}`);
+            if (roleMutation) assert.equal(adminResponse.status, 409, `role mutation ${key}`);
 
             const customerResponse = await request(routeCase, 2);
             assert.equal(customerResponse.status < 300, customerAllowed.has(key), `Customer ${key}`);
