@@ -8,8 +8,8 @@ const { isAdmin, getRoleKey } = require("../roles/authorization.policy");
 const { ROLE_KEYS } = require("../roles/role-keys");
 
 const authorizeOwnNotifications = (req, res, next) => {
-    const roleKey = getRoleKey(req.user);
-    if (isAdmin(req.user) || roleKey === ROLE_KEYS.CUSTOMER) return next();
+    if (isAdmin(req.user)) return next();
+
     return res.status(403).json({
         success: false,
         message: "You are not allowed to access notifications"
