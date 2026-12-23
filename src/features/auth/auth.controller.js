@@ -5,7 +5,6 @@ const authService = require("./auth.service");
 // Common Error Handler
 // =====================================
 const handleError = (res, error, defaultMessage) => {
-
     const statusCode = error.statusCode || 500;
 
     if (statusCode === 500) {
@@ -32,13 +31,8 @@ const register = async (req, res) => {
             message: "User registered successfully",
             user: result
         });
-
     } catch (error) {
-        return handleError(
-            res,
-            error,
-            "Registration failed"
-        );
+        return handleError(res, error, "Registration failed");
     }
 };
 
@@ -61,13 +55,8 @@ const login = async (req, res) => {
             refreshToken: result.refreshToken,
             user: result.user
         });
-
     } catch (error) {
-        return handleError(
-            res,
-            error,
-            "Login failed"
-        );
+        return handleError(res, error, "Login failed");
     }
 };
 
@@ -78,9 +67,7 @@ const refreshToken = async (req, res) => {
     try {
         const { refreshToken } = req.body || {};
 
-        const result = await authService.refreshAccessToken(
-            refreshToken
-        );
+        const result = await authService.refreshAccessToken(refreshToken);
 
         return res.status(200).json({
             success: true,
@@ -88,13 +75,8 @@ const refreshToken = async (req, res) => {
             accessToken: result.accessToken,
             refreshToken: result.refreshToken
         });
-
     } catch (error) {
-        return handleError(
-            res,
-            error,
-            "Token refresh failed"
-        );
+        return handleError(res, error, "Token refresh failed");
     }
 };
 
@@ -111,13 +93,71 @@ const logout = async (req, res) => {
             success: true,
             message: result.message
         });
-
     } catch (error) {
-        return handleError(
-            res,
-            error,
-            "Logout failed"
-        );
+        return handleError(res, error, "Logout failed");
+    }
+};
+
+// =====================================
+// Change Password
+// =====================================
+const changePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body || {};
+
+        const result = await authService.changePassword({
+            userId: req.user.UserID,
+            currentPassword,
+            newPassword
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+    } catch (error) {
+        return handleError(res, error, "Password change failed");
+    }
+};
+
+// =====================================
+// Forgot Password
+// =====================================
+const forgotPassword = async (req, res) => {
+    try {
+        const { Email } = req.body || {};
+
+        const result = await authService.forgotPassword({
+            Email
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+    } catch (error) {
+        return handleError(res, error, "Password reset request failed");
+    }
+};
+
+// =====================================
+// Reset Password
+// =====================================
+const resetPassword = async (req, res) => {
+    try {
+        const { token, newPassword } = req.body || {};
+
+        const result = await authService.resetPassword({
+            token,
+            newPassword
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: result.message
+        });
+    } catch (error) {
+        return handleError(res, error, "Password reset failed");
     }
 };
 
@@ -128,5 +168,8 @@ module.exports = {
     register,
     login,
     refreshToken,
-    logout
+    logout,
+    changePassword,
+    forgotPassword,
+    resetPassword
 };

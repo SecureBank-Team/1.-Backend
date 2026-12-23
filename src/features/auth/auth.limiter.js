@@ -1,9 +1,12 @@
+
 const rateLimit = require("express-rate-limit");
 
+// =====================================
+// Login Rate Limiter
+// =====================================
 const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-
-    limit: 10, // Maximum 10 login requests per IP
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
 
     standardHeaders: "draft-7",
     legacyHeaders: false,
@@ -21,6 +24,25 @@ const loginLimiter = rateLimit({
     }
 });
 
+// =====================================
+// Password Reset Rate Limiter
+// =====================================
+const passwordResetLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+
+    handler: (req, res) => {
+        return res.status(429).json({
+            success: false,
+            message: "Too many password reset requests. Please try again after 15 minutes."
+        });
+    }
+});
+
 module.exports = {
-    loginLimiter
+    loginLimiter,
+    passwordResetLimiter
 };
