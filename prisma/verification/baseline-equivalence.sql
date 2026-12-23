@@ -132,7 +132,7 @@ INSERT INTO @ExpectedIndexes VALUES
 (N'Roles',N'UQ__Roles__8A2B616099ACB423',1,N'NONCLUSTERED',N'RoleName',0,1),
 (N'TransactionLedger',N'PK__Transact__AE70E0AFD8034E20',1,N'CLUSTERED',N'LedgerID',1,0),
 (N'Transactions',N'PK__Transact__55433A4BE7D1512B',1,N'CLUSTERED',N'TransactionID',1,0),
-(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,0),
+(N'Transactions',N'IX_Transactions_ReferenceNumber',1,N'NONCLUSTERED',N'ReferenceNumber',0,1),
 (N'Users',N'PK__Users__1788CCACBE5F6378',1,N'CLUSTERED',N'UserID',1,0),
 (N'Users',N'UQ__Users__A9D10534DB5DB19E',1,N'NONCLUSTERED',N'Email',0,1),
 (N'RefreshTokens',N'RefreshTokens_pkey',1,N'CLUSTERED',N'RefreshTokenID',1,0),
