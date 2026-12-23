@@ -69,7 +69,11 @@ test("repository registration lookup matches normalized role names without choos
         roles: {
             findMany: async (query) => {
                 queryCount += 1;
-                assert.deepEqual(query.select, { RoleID: true, RoleName: true });
+                assert.deepEqual(query.select, {
+                    RoleID: true,
+                    RoleName: true,
+                    RoleKey: true
+                });
                 return [
                     { RoleID: 734, RoleName: "  CUSTOMER " },
                     { RoleID: 735, RoleName: "Auditor" }
@@ -90,7 +94,11 @@ test("registration resolves normalized Customer role and preserves response Role
         authRepository: {
             findRolesByNormalizedName: async (name) => {
                 assert.equal(name, "customer");
-                return [{ RoleID: 734, RoleName: "  CUSTOMER " }];
+                return [{
+                    RoleID: 734,
+                    RoleName: "  CUSTOMER ",
+                    RoleKey: "CUSTOMER"
+                }];
             }
         }
     });
