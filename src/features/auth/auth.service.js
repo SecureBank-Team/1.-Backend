@@ -157,6 +157,9 @@ const createAuthService = (dependencies = {}) => {
     // =====================================
     // Record Login Attempt
     // =====================================
+    // =====================================
+    // Record Login Attempt
+    // =====================================
     const recordLoginAttempt = async (
         userId,
         email,
@@ -176,7 +179,10 @@ const createAuthService = (dependencies = {}) => {
                 error.message
             );
 
-            return false;
+            throw createError(
+                "Unable to process login securely. Please try again later.",
+                503
+            );
         }
     };
 
