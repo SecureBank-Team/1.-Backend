@@ -6,7 +6,11 @@ const { assertAccess } = require("../roles/authorization.guard");
 const { ROLE_KEYS } = require("../roles/role-keys");
 
 const checkOperation = (principal, operation, action) =>
-    assertAccess(principal, { operation, action, permission: "ManageUsers" });
+    assertAccess(principal, {
+        operation,
+        action,
+        permission: "ManageUsers"
+    });
 
 // =====================================
 // Helper: Create Error
@@ -18,23 +22,47 @@ const createError = (message, statusCode) => {
 };
 
 // =====================================
+// Helper: Validate Requester
+// =====================================
+const getAuditActor = (principal) => {
+    const actorId = Number(principal?.UserID);
+
+    if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+        throw createError("Authenticated user information is invalid", 401);
+    }
+
+    return { actorId };
+};
+
+// =====================================
 // Get All Users
 // =====================================
 const getAllUsers = async (principal) => {
     checkOperation(principal, "users:list", "list");
-    return await usersRepository.getAllUsers();
+    return usersRepository.getAllUsers();
 };
 
 // =====================================
 // Create New User
 // =====================================
-const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
+const createUser = async (
+    { FullName, Email, Password, Phone },
+    principal
+) => {
     checkOperation(principal, "users:create", "create");
 
+    const audit = getAuditActor(principal);
+
     if (
-        typeof FullName !== "string" || !FullName.trim() || FullName.trim().length > 100 ||
-        typeof Email !== "string" || !Email.trim() || Email.trim().length > 150 ||
-        typeof Password !== "string" || Password.length < 8 || Buffer.byteLength(Password, "utf8") > 72
+        typeof FullName !== "string" ||
+        !FullName.trim() ||
+        FullName.trim().length > 100 ||
+        typeof Email !== "string" ||
+        !Email.trim() ||
+        Email.trim().length > 150 ||
+        typeof Password !== "string" ||
+        Password.length < 8 ||
+        Buffer.byteLength(Password, "utf8") > 72
     ) {
         throw createError(
             "FullName, Email and Password are required",
@@ -42,12 +70,16 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
         );
     }
 
-    if (Phone !== undefined && Phone !== null &&
-        (typeof Phone !== "string" || Phone.trim().length > 20)) {
+    if (
+        Phone !== undefined &&
+        Phone !== null &&
+        (typeof Phone !== "string" || Phone.trim().length > 20)
+    ) {
         throw createError("Phone cannot exceed 20 characters", 400);
     }
 
     const cleanEmail = Email.trim().toLowerCase();
+
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         throw createError("Invalid email format", 400);
     }
@@ -60,28 +92,35 @@ const createUser = async ({ FullName, Email, Password, Phone }, principal) => {
     }
 
     // Users API can only create Customer accounts
-    const customerRoles = await rolesRepository.findRolesByNormalizedName("Customer");
+    const customerRoles =
+        await rolesRepository.findRolesByNormalizedName("Customer");
 
-    if (customerRoles.length !== 1 || customerRoles[0].RoleKey !== ROLE_KEYS.CUSTOMER) {
+    if (
+        customerRoles.length !== 1 ||
+        customerRoles[0].RoleKey !== ROLE_KEYS.CUSTOMER
+    ) {
         throw createError(
             "Default Customer role is missing, ambiguous, or unsupported",
             500
         );
     }
+
     const customerRole = customerRoles[0];
 
     const passwordHash = await bcrypt.hash(Password, 12);
 
     try {
-        return await usersRepository.createUser({
-            FullName: FullName.trim(),
-            Email: cleanEmail,
-            PasswordHash: passwordHash,
-            Phone: Phone?.trim() || null,
-            RoleID: customerRole.RoleID,
-            IsActive: true
-        });
-
+        return await usersRepository.createUser(
+            {
+                FullName: FullName.trim(),
+                Email: cleanEmail,
+                PasswordHash: passwordHash,
+                Phone: Phone?.trim() || null,
+                RoleID: customerRole.RoleID,
+                IsActive: true
+            },
+            audit
+        );
     } catch (error) {
         if (error.code === "P2002") {
             throw createError("Email already exists", 409);
@@ -101,7 +140,7 @@ const getUserByName = async (name, principal) => {
         throw createError("User name is required", 400);
     }
 
-    return await usersRepository.findUserByName(name.trim());
+    return usersRepository.findUserByName(name.trim());
 };
 
 // =====================================
@@ -114,9 +153,7 @@ const getUserByEmail = async (email, principal) => {
         throw createError("Email is required", 400);
     }
 
-    return await usersRepository.searchUsersByEmail(
-        email.trim()
-    );
+    return usersRepository.searchUsersByEmail(email.trim());
 };
 
 // =====================================
@@ -124,12 +161,24 @@ const getUserByEmail = async (email, principal) => {
 // =====================================
 const getMyProfile = async (principal) => {
     const userId = Number(principal?.UserID);
-    if (!Number.isSafeInteger(userId) || userId <= 0 ||
-        !Object.values(ROLE_KEYS).includes(principal?.roleKey)) {
-        throw createError("Authenticated user information is invalid", 401);
+
+    if (
+        !Number.isSafeInteger(userId) ||
+        userId <= 0 ||
+        !Object.values(ROLE_KEYS).includes(principal?.roleKey)
+    ) {
+        throw createError(
+            "Authenticated user information is invalid",
+            401
+        );
     }
+
     const user = await usersRepository.findUserById(userId);
-    if (!user) throw createError("User not found", 404);
+
+    if (!user) {
+        throw createError("User not found", 404);
+    }
+
     return user;
 };
 
@@ -139,7 +188,10 @@ const getMyProfile = async (principal) => {
 const getUserById = async (id, principal) => {
     checkOperation(principal, "users:get-by-id", "read");
 
-    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
+    if (
+        !/^[1-9]\d*$/.test(String(id)) ||
+        !Number.isSafeInteger(Number(id))
+    ) {
         throw createError("Invalid user ID", 400);
     }
 
@@ -157,8 +209,12 @@ const getUserById = async (id, principal) => {
 // =====================================
 const getUsersByRole = async (roleKey, principal) => {
     checkOperation(principal, "users:list-by-role", "read");
-    if (!Object.values(ROLE_KEYS).includes(roleKey)) throw createError("Unsupported role key", 400);
-    return await usersRepository.findUsersByRole(roleKey);
+
+    if (!Object.values(ROLE_KEYS).includes(roleKey)) {
+        throw createError("Unsupported role key", 400);
+    }
+
+    return usersRepository.findUsersByRole(roleKey);
 };
 
 // =====================================
@@ -166,35 +222,31 @@ const getUsersByRole = async (roleKey, principal) => {
 // =====================================
 const updateUser = async (id, data, requester) => {
     checkOperation(requester, "users:update", "update");
+
+    const audit = getAuditActor(requester);
+
     if (!data || typeof data !== "object" || Array.isArray(data)) {
         throw createError("Invalid request body", 400);
     }
 
-    // Validate User ID
-    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
+    if (
+        !/^[1-9]\d*$/.test(String(id)) ||
+        !Number.isSafeInteger(Number(id))
+    ) {
         throw createError("Invalid user ID", 400);
     }
 
-    // Validate requester
-    if (!requester || !requester.UserID) {
-        throw createError("Authenticated user information is missing", 401);
-    }
-
-    // Check if user exists
     const existingUser = await usersRepository.findUserById(id);
 
     if (!existingUser) {
         throw createError("User not found", 404);
     }
 
-    // Allowed fields only
     const { FullName, Email, Phone, RoleID, IsActive } = data;
-
     const updateData = {};
 
-    // Prevent users from changing their own role or account status
+    // Prevent changing own role or status
     if (Number(requester.UserID) === Number(id)) {
-
         if (RoleID !== undefined) {
             throw createError("You cannot change your own role", 403);
         }
@@ -210,7 +262,10 @@ const updateUser = async (id, data, requester) => {
     // Protect existing Admin accounts
     if (existingUser.Roles?.RoleKey === ROLE_KEYS.ADMIN) {
         if (Number(requester.UserID) !== Number(id)) {
-            throw createError("Another Admin account cannot be modified", 403);
+            throw createError(
+                "Another Admin account cannot be modified",
+                403
+            );
         }
 
         if (RoleID !== undefined) {
@@ -218,13 +273,15 @@ const updateUser = async (id, data, requester) => {
         }
 
         if (IsActive === false) {
-            throw createError("Admin account cannot be deactivated", 403);
+            throw createError(
+                "Admin account cannot be deactivated",
+                403
+            );
         }
     }
 
     // Validate FullName
     if (FullName !== undefined) {
-
         if (
             typeof FullName !== "string" ||
             !FullName.trim() ||
@@ -238,7 +295,6 @@ const updateUser = async (id, data, requester) => {
 
     // Validate Email
     if (Email !== undefined) {
-
         if (
             typeof Email !== "string" ||
             !Email.trim() ||
@@ -248,6 +304,7 @@ const updateUser = async (id, data, requester) => {
         }
 
         const cleanEmail = Email.trim().toLowerCase();
+
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             throw createError("Invalid email format", 400);
         }
@@ -265,17 +322,20 @@ const updateUser = async (id, data, requester) => {
         updateData.Email = cleanEmail;
     }
 
-    // Update Phone
+    // Validate Phone
     if (Phone !== undefined) {
-        if (Phone !== null && (typeof Phone !== "string" || Phone.trim().length > 20)) {
+        if (
+            Phone !== null &&
+            (typeof Phone !== "string" || Phone.trim().length > 20)
+        ) {
             throw createError("Invalid phone number", 400);
         }
+
         updateData.Phone = Phone ? Phone.trim() : null;
     }
 
     // Validate RoleID
     if (RoleID !== undefined) {
-
         if (
             !Number.isInteger(Number(RoleID)) ||
             Number(RoleID) <= 0
@@ -283,16 +343,28 @@ const updateUser = async (id, data, requester) => {
             throw createError("Invalid role ID", 400);
         }
 
-        const targetRole = await rolesRepository.findRoleByIdWithKey(Number(RoleID));
+        const targetRole =
+            await rolesRepository.findRoleByIdWithKey(Number(RoleID));
+
         if (!targetRole) {
             throw createError("Role not found", 404);
         }
 
         if (!Object.values(ROLE_KEYS).includes(targetRole.RoleKey)) {
-            throw createError("Unsupported roles cannot be assigned", 403);
+            throw createError(
+                "Unsupported roles cannot be assigned",
+                403
+            );
         }
-        if (targetRole.RoleKey === ROLE_KEYS.ADMIN && existingUser.Roles?.RoleKey !== ROLE_KEYS.ADMIN) {
-            throw createError("Admin accounts cannot be assigned through Users API", 403);
+
+        if (
+            targetRole.RoleKey === ROLE_KEYS.ADMIN &&
+            existingUser.Roles?.RoleKey !== ROLE_KEYS.ADMIN
+        ) {
+            throw createError(
+                "Admin accounts cannot be assigned through Users API",
+                403
+            );
         }
 
         updateData.RoleID = Number(RoleID);
@@ -300,18 +372,13 @@ const updateUser = async (id, data, requester) => {
 
     // Validate IsActive
     if (IsActive !== undefined) {
-
         if (typeof IsActive !== "boolean") {
-            throw createError(
-                "IsActive must be true or false",
-                400
-            );
+            throw createError("IsActive must be true or false", 400);
         }
 
         updateData.IsActive = IsActive;
     }
 
-    // Check if there is data to update
     if (Object.keys(updateData).length === 0) {
         throw createError(
             "No valid data provided for update",
@@ -320,10 +387,12 @@ const updateUser = async (id, data, requester) => {
     }
 
     try {
-        return await usersRepository.updateUser(id, updateData);
-
+        return await usersRepository.updateUser(
+            id,
+            updateData,
+            audit
+        );
     } catch (error) {
-
         if (error.code === "P2002") {
             throw createError("Email already exists", 409);
         }
@@ -333,49 +402,56 @@ const updateUser = async (id, data, requester) => {
 };
 
 // =====================================
-// Delete User
+// Deactivate User (Soft Delete)
 // =====================================
 const deleteUser = async (id, requester) => {
     checkOperation(requester, "users:delete", "delete");
 
-    // Validate User ID
-    if (!/^[1-9]\d*$/.test(String(id)) || !Number.isSafeInteger(Number(id))) {
+    const audit = getAuditActor(requester);
+
+    if (
+        !/^[1-9]\d*$/.test(String(id)) ||
+        !Number.isSafeInteger(Number(id))
+    ) {
         throw createError("Invalid user ID", 400);
     }
 
-    // Validate requester
-    if (!requester || !requester.UserID) {
-        throw createError("Authenticated user information is missing", 401);
-    }
-
-    // Check if user exists
     const existingUser = await usersRepository.findUserById(id);
 
     if (!existingUser) {
         throw createError("User not found", 404);
     }
 
-    // Prevent users from deleting their own accounts
     if (Number(requester.UserID) === Number(id)) {
-        throw createError("You cannot delete your own account", 403);
+        throw createError(
+            "You cannot delete your own account",
+            403
+        );
     }
 
-    if (!Object.values(ROLE_KEYS).includes(existingUser.Roles?.RoleKey)) {
-        throw createError("Users assigned to unsupported roles cannot be deleted through this API", 403);
+    if (
+        !Object.values(ROLE_KEYS).includes(existingUser.Roles?.RoleKey)
+    ) {
+        throw createError(
+            "Users assigned to unsupported roles cannot be deleted through this API",
+            403
+        );
     }
 
-    // Protect Admin accounts
     if (existingUser.Roles?.RoleKey === ROLE_KEYS.ADMIN) {
         throw createError("Admin account cannot be deleted", 403);
     }
 
     try {
-        const deactivated = await usersRepository.deactivateUser(id);
-        if (!deactivated) throw createError("User is already inactive", 409);
+        const deactivated =
+            await usersRepository.deactivateUser(id, audit);
+
+        if (!deactivated) {
+            throw createError("User is already inactive", 409);
+        }
+
         return deactivated;
-
     } catch (error) {
-
         if (error.code === "P2003") {
             throw createError(
                 "Cannot delete user because related records exist",
