@@ -222,7 +222,6 @@ const deleteAccount = async (accountId, audit) => {
             ...audit,
             ActionType: "CLOSE_ACCOUNT",
             Details: JSON.stringify({
-                PreviousStatus: "Active",
                 NewStatus: "Closed"
             })
         });
