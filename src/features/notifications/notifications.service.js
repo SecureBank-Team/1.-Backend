@@ -118,8 +118,10 @@ const getNotificationById = async (id, user) => {
 // =====================================
 // Mark Notification As Read
 // =====================================
+
 const markNotificationAsRead = async (id, user) => {
     assertNotificationAccess(user);
+
     const userId = validateUserId(user);
     const notificationId = validateNotificationId(id);
 
@@ -139,16 +141,12 @@ const markNotificationAsRead = async (id, user) => {
         return notification;
     }
 
-    await notificationsRepository.markAsRead(
-        notificationId,
-        userId
-    );
-
-    return await notificationsRepository.findNotificationById(
+    return notificationsRepository.markAsRead(
         notificationId,
         userId
     );
 };
+
 
 // =====================================
 // Mark All Notifications As Read
