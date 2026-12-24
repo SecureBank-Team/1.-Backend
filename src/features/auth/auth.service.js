@@ -452,11 +452,27 @@ const createAuthService = (dependencies = {}) => {
             )
         });
 
-        await recordLoginAttempt(
-            user.UserID,
-            normalizedEmail,
-            true
-        );
+        try {
+            await recordLoginAttempt(
+                user.UserID,
+                normalizedEmail,
+                true
+            );
+        } catch (error) {
+            try {
+                await authRepository.revokeRefreshToken(
+                    tokenHash,
+                    user.UserID
+                );
+            } catch (revokeError) {
+                console.error(
+                    "Failed to revoke refresh token after login-attempt recording failure:",
+                    revokeError.message
+                );
+            }
+
+            throw error;
+        }
 
         return {
             accessToken,
