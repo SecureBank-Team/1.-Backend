@@ -24,8 +24,17 @@ const validateRequester = (requester) => {
         throw createError("Invalid authenticated user", 401);
     }
 
-    if (!requester.roleKey) throw createError("Unsupported user role", 403);
+    if (!requester.roleKey) {
+        throw createError("Unsupported user role", 403);
+    }
 };
+
+// =====================================
+// Get Audit Actor
+// =====================================
+const getAuditActor = (requester) => ({
+    actorId: requester.UserID
+});
 
 // =====================================
 // Validate Beneficiary ID
@@ -61,7 +70,11 @@ const validateUserId = (id) => {
 // =====================================
 // Validate Beneficiary Data
 // =====================================
-const validateBeneficiaryData = (data, isUpdate = false, allowUserId = false) => {
+const validateBeneficiaryData = (
+    data,
+    isUpdate = false,
+    allowUserId = false
+) => {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
         throw createError("Invalid request body", 400);
     }
@@ -71,6 +84,7 @@ const validateBeneficiaryData = (data, isUpdate = false, allowUserId = false) =>
         "AccountNumber",
         "Nickname"
     ];
+
     if (allowUserId) allowedFields.push("UserID");
 
     const fields = Object.keys(data);
@@ -163,7 +177,9 @@ const validateBeneficiaryData = (data, isUpdate = false, allowUserId = false) =>
 // =====================================
 const checkOwnership = (beneficiary, requester) => {
     assertAccess(requester, {
-        operation: "beneficiaries:get", action: "read", permission: "ManageBeneficiaries",
+        operation: "beneficiaries:get",
+        action: "read",
+        permission: "ManageBeneficiaries",
         ownerUserId: beneficiary.UserID
     });
 };
@@ -173,10 +189,18 @@ const checkOwnership = (beneficiary, requester) => {
 // =====================================
 const getAllBeneficiaries = async (requester) => {
     validateRequester(requester);
-    assertAccess(requester, { operation: "beneficiaries:list", action: "list", permission: "ManageBeneficiaries" });
-    const userId = isAdmin(requester) ? null : requester.UserID;
 
-    return await beneficiariesRepository.findAllBeneficiaries(userId);
+    assertAccess(requester, {
+        operation: "beneficiaries:list",
+        action: "list",
+        permission: "ManageBeneficiaries"
+    });
+
+    const userId = isAdmin(requester)
+        ? null
+        : requester.UserID;
+
+    return beneficiariesRepository.findAllBeneficiaries(userId);
 };
 
 // =====================================
@@ -187,10 +211,18 @@ const getBeneficiaryById = async (id, requester) => {
 
     const beneficiaryId = validateBeneficiaryId(id);
 
-    assertAccess(requester, { operation: "beneficiaries:get", action: "read", permission: "ManageBeneficiaries" });
+    assertAccess(requester, {
+        operation: "beneficiaries:get",
+        action: "read",
+        permission: "ManageBeneficiaries"
+    });
+
     const beneficiary = isAdmin(requester)
         ? await beneficiariesRepository.findBeneficiaryById(beneficiaryId)
-        : await beneficiariesRepository.findBeneficiaryByIdForOwner(beneficiaryId, requester.UserID);
+        : await beneficiariesRepository.findBeneficiaryByIdForOwner(
+            beneficiaryId,
+            requester.UserID
+        );
 
     if (!beneficiary) {
         throw createError("Beneficiary not found", 404);
@@ -207,17 +239,36 @@ const getBeneficiaryById = async (id, requester) => {
 const createBeneficiary = async (data, requester) => {
     validateRequester(requester);
 
-    const validatedData = validateBeneficiaryData(data, false, isAdmin(requester));
+    const validatedData = validateBeneficiaryData(
+        data,
+        false,
+        isAdmin(requester)
+    );
 
     let userId = requester.UserID;
 
-    // Admin must specify which user owns the beneficiary
     if (isAdmin(requester)) {
-        assertAccess(requester, { operation: "beneficiaries:create", action: "create", permission: "ManageBeneficiaries" });
+        assertAccess(requester, {
+            operation: "beneficiaries:create",
+            action: "create",
+            permission: "ManageBeneficiaries"
+        });
+
         userId = validateUserId(data.UserID);
     } else {
-        assertAccess(requester, { operation: "beneficiaries:create", action: "create", permission: "ManageBeneficiaries", ownerUserId: requester.UserID });
-        if (data.UserID !== undefined) throw createError("You cannot specify another UserID", 403);
+        assertAccess(requester, {
+            operation: "beneficiaries:create",
+            action: "create",
+            permission: "ManageBeneficiaries",
+            ownerUserId: requester.UserID
+        });
+
+        if (data.UserID !== undefined) {
+            throw createError(
+                "You cannot specify another UserID",
+                403
+            );
+        }
     }
 
     const duplicate =
@@ -233,10 +284,13 @@ const createBeneficiary = async (data, requester) => {
         );
     }
 
-    return await beneficiariesRepository.createBeneficiary({
-        ...validatedData,
-        UserID: userId
-    });
+    return beneficiariesRepository.createBeneficiary(
+        {
+            ...validatedData,
+            UserID: userId
+        },
+        getAuditActor(requester)
+    );
 };
 
 // =====================================
@@ -247,16 +301,29 @@ const updateBeneficiary = async (id, data, requester) => {
 
     const beneficiaryId = validateBeneficiaryId(id);
 
-    assertAccess(requester, { operation: "beneficiaries:update", action: "update", permission: "ManageBeneficiaries" });
+    assertAccess(requester, {
+        operation: "beneficiaries:update",
+        action: "update",
+        permission: "ManageBeneficiaries"
+    });
+
     const existing = isAdmin(requester)
         ? await beneficiariesRepository.findBeneficiaryById(beneficiaryId)
-        : await beneficiariesRepository.findBeneficiaryByIdForOwner(beneficiaryId, requester.UserID);
+        : await beneficiariesRepository.findBeneficiaryByIdForOwner(
+            beneficiaryId,
+            requester.UserID
+        );
 
     if (!existing) {
         throw createError("Beneficiary not found", 404);
     }
 
-    assertAccess(requester, { operation: "beneficiaries:update", action: "update", permission: "ManageBeneficiaries", ownerUserId: existing.UserID });
+    assertAccess(requester, {
+        operation: "beneficiaries:update",
+        action: "update",
+        permission: "ManageBeneficiaries",
+        ownerUserId: existing.UserID
+    });
 
     const validatedData = validateBeneficiaryData(data, true);
 
@@ -280,9 +347,14 @@ const updateBeneficiary = async (id, data, requester) => {
     const updated = await beneficiariesRepository.updateBeneficiary(
         beneficiaryId,
         validatedData,
-        isAdmin(requester) ? undefined : requester.UserID
+        isAdmin(requester) ? undefined : requester.UserID,
+        getAuditActor(requester)
     );
-    if (!updated) throw createError("Beneficiary not found", 404);
+
+    if (!updated) {
+        throw createError("Beneficiary not found", 404);
+    }
+
     return updated;
 };
 
@@ -294,25 +366,48 @@ const deleteBeneficiary = async (id, requester) => {
 
     const beneficiaryId = validateBeneficiaryId(id);
 
-    assertAccess(requester, { operation: "beneficiaries:delete", action: "delete", permission: "ManageBeneficiaries" });
+    assertAccess(requester, {
+        operation: "beneficiaries:delete",
+        action: "delete",
+        permission: "ManageBeneficiaries"
+    });
+
     const existing = isAdmin(requester)
         ? await beneficiariesRepository.findBeneficiaryById(beneficiaryId)
-        : await beneficiariesRepository.findBeneficiaryByIdForOwner(beneficiaryId, requester.UserID);
+        : await beneficiariesRepository.findBeneficiaryByIdForOwner(
+            beneficiaryId,
+            requester.UserID
+        );
 
     if (!existing) {
         throw createError("Beneficiary not found", 404);
     }
 
-    assertAccess(requester, { operation: "beneficiaries:delete", action: "delete", permission: "ManageBeneficiaries", ownerUserId: existing.UserID });
+    assertAccess(requester, {
+        operation: "beneficiaries:delete",
+        action: "delete",
+        permission: "ManageBeneficiaries",
+        ownerUserId: existing.UserID
+    });
 
-    const deleted = await beneficiariesRepository.deleteBeneficiary(beneficiaryId, isAdmin(requester) ? undefined : requester.UserID);
-    if (deleted.count !== 1) throw createError("Beneficiary not found", 404);
+    const deleted = await beneficiariesRepository.deleteBeneficiary(
+        beneficiaryId,
+        isAdmin(requester) ? undefined : requester.UserID,
+        getAuditActor(requester)
+    );
+
+    if (deleted.count !== 1) {
+        throw createError("Beneficiary not found", 404);
+    }
 
     return {
         BeneficiaryID: beneficiaryId.toString()
     };
 };
 
+// =====================================
+// Export Functions
+// =====================================
 module.exports = {
     getAllBeneficiaries,
     getBeneficiaryById,
