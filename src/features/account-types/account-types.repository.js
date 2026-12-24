@@ -136,7 +136,9 @@ const deactivateAccountType = async (accountTypeId, audit) => {
 
         const updated = await tx.accountTypes.update({
             where: { AccountTypeID: accountTypeId },
-            data: { IsActive: false }
+            data: {
+                IsActive: false
+            }
         });
 
         await createAccountTypeAuditLog(tx, {
@@ -171,7 +173,9 @@ const activateAccountType = async (accountTypeId, audit) => {
 
         const updated = await tx.accountTypes.update({
             where: { AccountTypeID: accountTypeId },
-            data: { IsActive: true }
+            data: {
+                IsActive: true
+            }
         });
 
         await createAccountTypeAuditLog(tx, {

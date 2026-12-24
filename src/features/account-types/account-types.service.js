@@ -13,15 +13,25 @@ const createError = (message, statusCode) => {
 };
 
 // =====================================
+// Get Audit Actor
+// =====================================
+const getAuditActor = (principal) => {
+    const actorId = Number(principal?.UserID);
+
+    if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+        throw createError("Invalid authenticated user", 401);
+    }
+
+    return { actorId };
+};
+
+// =====================================
 // Validate Account Type ID
 // =====================================
 const validateAccountTypeId = (accountTypeId) => {
     const id = Number(accountTypeId);
 
-    if (
-        !Number.isSafeInteger(id) ||
-        id <= 0
-    ) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
         throw createError("Invalid Account Type ID", 400);
     }
 
@@ -37,7 +47,6 @@ const validateAccountTypeData = (data, isUpdate = false) => {
     }
 
     const allowedFields = ["TypeName", "Description"];
-
     const providedFields = Object.keys(data);
 
     if (providedFields.length === 0) {
@@ -107,10 +116,15 @@ const validateAccountTypeData = (data, isUpdate = false) => {
 // Get All Account Types
 // =====================================
 const getAllAccountTypes = async (principal) => {
-    assertAccess(principal, { operation: "account-types:list", action: "list", permission: "ViewAccounts" });
+    assertAccess(principal, {
+        operation: "account-types:list",
+        action: "list",
+        permission: "ViewAccounts"
+    });
+
     const includeInactive = isAdmin(principal);
 
-    return await accountTypesRepository.findAllAccountTypes(
+    return accountTypesRepository.findAllAccountTypes(
         includeInactive
     );
 };
@@ -119,7 +133,12 @@ const getAllAccountTypes = async (principal) => {
 // Get Account Type By ID
 // =====================================
 const getAccountTypeById = async (accountTypeId, principal) => {
-    assertAccess(principal, { operation: "account-types:get", action: "read", permission: "ViewAccounts" });
+    assertAccess(principal, {
+        operation: "account-types:get",
+        action: "read",
+        permission: "ViewAccounts"
+    });
+
     const id = validateAccountTypeId(accountTypeId);
 
     const accountType =
@@ -140,7 +159,12 @@ const getAccountTypeById = async (accountTypeId, principal) => {
 // Create Account Type
 // =====================================
 const createAccountType = async (data, principal) => {
-    assertAccess(principal, { operation: "account-types:create", action: "create", permission: "ManageAccountTypes" });
+    assertAccess(principal, {
+        operation: "account-types:create",
+        action: "create",
+        permission: "ManageAccountTypes"
+    });
+
     const validatedData = validateAccountTypeData(data);
 
     const existingType =
@@ -154,7 +178,8 @@ const createAccountType = async (data, principal) => {
 
     try {
         return await accountTypesRepository.createAccountType(
-            validatedData
+            validatedData,
+            getAuditActor(principal)
         );
     } catch (error) {
         if (error.code === "P2002") {
@@ -169,9 +194,13 @@ const createAccountType = async (data, principal) => {
 // Update Account Type
 // =====================================
 const updateAccountType = async (accountTypeId, data, principal) => {
-    assertAccess(principal, { operation: "account-types:update", action: "update", permission: "ManageAccountTypes" });
-    const id = validateAccountTypeId(accountTypeId);
+    assertAccess(principal, {
+        operation: "account-types:update",
+        action: "update",
+        permission: "ManageAccountTypes"
+    });
 
+    const id = validateAccountTypeId(accountTypeId);
     const validatedData = validateAccountTypeData(data, true);
 
     const existingType =
@@ -198,7 +227,8 @@ const updateAccountType = async (accountTypeId, data, principal) => {
     try {
         return await accountTypesRepository.updateAccountType(
             id,
-            validatedData
+            validatedData,
+            getAuditActor(principal)
         );
     } catch (error) {
         if (error.code === "P2002") {
@@ -213,7 +243,12 @@ const updateAccountType = async (accountTypeId, data, principal) => {
 // Deactivate Account Type
 // =====================================
 const deactivateAccountType = async (accountTypeId, principal) => {
-    assertAccess(principal, { operation: "account-types:deactivate", action: "deactivate", permission: "ManageAccountTypes" });
+    assertAccess(principal, {
+        operation: "account-types:deactivate",
+        action: "deactivate",
+        permission: "ManageAccountTypes"
+    });
+
     const id = validateAccountTypeId(accountTypeId);
 
     const existingType =
@@ -227,14 +262,22 @@ const deactivateAccountType = async (accountTypeId, principal) => {
         throw createError("Account Type is already inactive", 409);
     }
 
-    return await accountTypesRepository.deactivateAccountType(id);
+    return accountTypesRepository.deactivateAccountType(
+        id,
+        getAuditActor(principal)
+    );
 };
 
 // =====================================
 // Activate Account Type
 // =====================================
 const activateAccountType = async (accountTypeId, principal) => {
-    assertAccess(principal, { operation: "account-types:activate", action: "activate", permission: "ManageAccountTypes" });
+    assertAccess(principal, {
+        operation: "account-types:activate",
+        action: "activate",
+        permission: "ManageAccountTypes"
+    });
+
     const id = validateAccountTypeId(accountTypeId);
 
     const existingType =
@@ -248,7 +291,10 @@ const activateAccountType = async (accountTypeId, principal) => {
         throw createError("Account Type is already active", 409);
     }
 
-    return await accountTypesRepository.activateAccountType(id);
+    return accountTypesRepository.activateAccountType(
+        id,
+        getAuditActor(principal)
+    );
 };
 
 module.exports = {
