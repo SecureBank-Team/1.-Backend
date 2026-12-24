@@ -16,6 +16,9 @@ const auditLogsRoutes = require("./src/features/audit-logs/audit-logs.routes");
 const notificationsRoutes = require("./src/features/notifications/notifications.routes");
 
 const app = express();
+if (process.env.VERCEL) {
+    app.set("trust proxy", 1);
+}
 
 const PORT = Number(process.env.PORT) || 5000;
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
