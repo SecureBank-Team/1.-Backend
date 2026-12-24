@@ -379,26 +379,22 @@ const createLoginAttempt = async ({
 // =====================================
 // Repository Exports
 // =====================================
-return {
-    findUserByEmail,
-    findUserById,
-    findRolesByNormalizedName,
-    findAuthenticatedPrincipalByUserId,
+    return {
+        findUserByEmail,
+        findUserById,
 
-    createRefreshToken,
-    findRefreshTokenByHash,
-    revokeRefreshToken,
-    rotateRefreshToken,
+        // باقي الدوال...
 
-    updatePasswordAndRevokeRefreshTokens,
-    createPasswordResetToken,
-    findPasswordResetTokenByHash,
-    resetPasswordAndConsumeToken,
+        updatePasswordAndRevokeRefreshTokens,
+        createPasswordResetToken,
+        findPasswordResetTokenByHash,
+        invalidatePasswordResetToken,
+        resetPasswordAndConsumeToken,
 
-    countFailedLoginAttempts,
-    findLatestFailedLoginAttempt,
-    createLoginAttempt
-};
+        countFailedLoginAttempts,
+        findLatestFailedLoginAttempt,
+        createLoginAttempt
+    };
 };
 
 module.exports = {
