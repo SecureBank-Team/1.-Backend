@@ -1,4 +1,3 @@
-
 const escapeHtml = (value = "") =>
     String(value).replace(/[&<>"']/g, (char) => ({
         "&": "&amp;",
@@ -23,18 +22,41 @@ const sendPasswordResetEmail = async ({
         throw new Error("Brevo email configuration is incomplete");
     }
 
-    const url = new URL(resetUrl);
+    if (!email || !token || !expiresAt) {
+        throw new Error("Password reset email data is incomplete");
+    }
+
+    let url;
+
+    try {
+        url = new URL(resetUrl);
+    } catch {
+        throw new Error("Invalid password reset URL");
+    }
+
+    if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password
+    ) {
+        throw new Error("Password reset URL must use HTTPS");
+    }
+
     url.searchParams.set("token", token);
 
     const safeName = escapeHtml(fullName || "Customer");
-    const formattedExpiry = new Date(expiresAt).toLocaleString("en");
+    const safeUrl = escapeHtml(url.toString());
+
+    const formattedExpiry = escapeHtml(
+        new Date(expiresAt).toLocaleString("en")
+    );
 
     const response = await fetch(
         "https://api.brevo.com/v3/smtp/email",
         {
             method: "POST",
             headers: {
-                "accept": "application/json",
+                accept: "application/json",
                 "api-key": apiKey,
                 "content-type": "application/json"
             },
@@ -56,7 +78,7 @@ const sendPasswordResetEmail = async ({
                             your SecureBank password.
                         </p>
 
-                        <a href="${escapeHtml(url.toString())}"
+                        <a href="${safeUrl}"
                            style="padding:12px 20px;
                            background:#174ea6;
                            color:white;
@@ -66,7 +88,7 @@ const sendPasswordResetEmail = async ({
 
                         <p>
                             This link expires at:
-                            ${escapeHtml(formattedExpiry)}
+                            ${formattedExpiry}
                         </p>
 
                         <p>
@@ -81,7 +103,13 @@ const sendPasswordResetEmail = async ({
 
     if (!response.ok) {
         const error = await response.text();
-        console.error("Brevo API Error:", response.status, error);
+
+        console.error(
+            "Brevo API Error:",
+            response.status,
+            error
+        );
+
         throw new Error("Failed to send password reset email");
     }
 
