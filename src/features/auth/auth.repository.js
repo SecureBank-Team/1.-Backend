@@ -241,7 +241,20 @@ const findPasswordResetTokenByHash = async (tokenHash) => {
         }
     });
 };
-
+    // =====================================
+    // Invalidate Password Reset Token
+    // =====================================
+    const invalidatePasswordResetToken = async (tokenHash) => {
+        return await prisma.passwordResetTokens.updateMany({
+            where: {
+                TokenHash: tokenHash,
+                UsedAt: null
+            },
+            data: {
+                UsedAt: new Date()
+            }
+        });
+    };
 // =====================================
 // Reset Password And Consume Token
 // Atomic transaction
