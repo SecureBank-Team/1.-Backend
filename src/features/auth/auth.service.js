@@ -160,6 +160,9 @@ const createAuthService = (dependencies = {}) => {
     // =====================================
     // Record Login Attempt
     // =====================================
+    // =====================================
+    // Record Login Attempt
+    // =====================================
     const recordLoginAttempt = async (
         userId,
         email,
