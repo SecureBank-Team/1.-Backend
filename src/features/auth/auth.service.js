@@ -17,6 +17,7 @@ const createAuthService = (dependencies = {}) => {
     const bcrypt = dependencies.bcrypt || defaultBcrypt;
     const jwt = dependencies.jwt || defaultJwt;
     const crypto = dependencies.crypto || defaultCrypto;
+
     const authRepository =
         dependencies.authRepository || defaultAuthRepository;
 
@@ -154,12 +155,6 @@ const createAuthService = (dependencies = {}) => {
             .digest("hex");
     };
 
-    // =====================================
-    // Record Login Attempt
-    // =====================================
-    // =====================================
-    // Record Login Attempt
-    // =====================================
     // =====================================
     // Record Login Attempt
     // =====================================
@@ -738,10 +733,22 @@ const createAuthService = (dependencies = {}) => {
             12
         );
 
-        await authRepository.updatePasswordAndRevokeRefreshTokens(
-            userId,
-            passwordHash
-        );
+        try {
+            await authRepository.updatePasswordAndRevokeRefreshTokens(
+                userId,
+                passwordHash,
+                user.PasswordHash
+            );
+        } catch (error) {
+            if (error.code === "PASSWORD_CHANGE_CONFLICT") {
+                throw createError(
+                    "Password or account changed. Please try again.",
+                    409
+                );
+            }
+
+            throw error;
+        }
 
         return {
             message: "Password changed successfully"
@@ -751,14 +758,14 @@ const createAuthService = (dependencies = {}) => {
     // =====================================
     // Forgot Password
     // =====================================
-
     const forgotPassword = async ({ Email }) => {
         validateTokenSecrets();
 
-        const sendPasswordResetEmail =
-            dependencies.sendPasswordResetEmail;
+        const emailSender =
+            dependencies.sendPasswordResetEmail ||
+            sendPasswordResetEmail;
 
-        if (typeof sendPasswordResetEmail !== "function") {
+        if (typeof emailSender !== "function") {
             throw createError(
                 "Password reset email service is not configured",
                 503
@@ -791,16 +798,14 @@ const createAuthService = (dependencies = {}) => {
             PASSWORD_RESET_TOKEN_MINUTES * 60 * 1000
         );
 
-        // Save hashed reset token
         await authRepository.createPasswordResetToken({
             UserID: user.UserID,
             TokenHash: tokenHash,
             ExpiresAt: expiresAt
         });
 
-        // Send email and invalidate token if delivery fails
         try {
-            await sendPasswordResetEmail({
+            await emailSender({
                 email: user.Email,
                 fullName: user.FullName,
                 token: rawToken,
@@ -828,7 +833,6 @@ const createAuthService = (dependencies = {}) => {
 
         return genericResponse;
     };
-
 
     // =====================================
     // Reset Password
