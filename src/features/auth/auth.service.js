@@ -751,6 +751,7 @@ const createAuthService = (dependencies = {}) => {
     // =====================================
     // Forgot Password
     // =====================================
+
     const forgotPassword = async ({ Email }) => {
         validateTokenSecrets();
 
@@ -790,21 +791,44 @@ const createAuthService = (dependencies = {}) => {
             PASSWORD_RESET_TOKEN_MINUTES * 60 * 1000
         );
 
+        // Save hashed reset token
         await authRepository.createPasswordResetToken({
             UserID: user.UserID,
             TokenHash: tokenHash,
             ExpiresAt: expiresAt
         });
 
-        await sendPasswordResetEmail({
-            email: user.Email,
-            fullName: user.FullName,
-            token: rawToken,
-            expiresAt
-        });
+        // Send email and invalidate token if delivery fails
+        try {
+            await sendPasswordResetEmail({
+                email: user.Email,
+                fullName: user.FullName,
+                token: rawToken,
+                expiresAt
+            });
+        } catch (emailError) {
+            console.error(
+                "Password reset email delivery failed:",
+                emailError.message
+            );
+
+            try {
+                await authRepository.invalidatePasswordResetToken(
+                    tokenHash
+                );
+            } catch (invalidateError) {
+                console.error(
+                    "Failed to invalidate password reset token:",
+                    invalidateError.message
+                );
+            }
+
+            return genericResponse;
+        }
 
         return genericResponse;
     };
+
 
     // =====================================
     // Reset Password
