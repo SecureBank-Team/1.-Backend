@@ -25,7 +25,7 @@ const findAllNotifications = async (userId, skip, take) => {
 // Get Notification By ID
 // =====================================
 const findNotificationById = async (id, userId) => {
-    return await prisma.notifications.findFirst({
+    return prisma.notifications.findFirst({
         where: {
             NotificationID: id,
             UserID: userId
@@ -38,7 +38,7 @@ const findNotificationById = async (id, userId) => {
 // Internal Use Only
 // =====================================
 const createNotification = async (data) => {
-    return await prisma.notifications.create({
+    return prisma.notifications.create({
         data
     });
 };
@@ -47,15 +47,24 @@ const createNotification = async (data) => {
 // Mark One Notification As Read
 // =====================================
 const markAsRead = async (id, userId) => {
-    return await prisma.notifications.updateMany({
-        where: {
-            NotificationID: id,
-            UserID: userId,
-            IsRead: false
-        },
-        data: {
-            IsRead: true
-        }
+    return prisma.$transaction(async (tx) => {
+        await tx.notifications.updateMany({
+            where: {
+                NotificationID: id,
+                UserID: userId,
+                IsRead: false
+            },
+            data: {
+                IsRead: true
+            }
+        });
+
+        return tx.notifications.findFirst({
+            where: {
+                NotificationID: id,
+                UserID: userId
+            }
+        });
     });
 };
 
@@ -63,7 +72,7 @@ const markAsRead = async (id, userId) => {
 // Mark All Notifications As Read
 // =====================================
 const markAllAsRead = async (userId) => {
-    return await prisma.notifications.updateMany({
+    return prisma.notifications.updateMany({
         where: {
             UserID: userId,
             IsRead: false
