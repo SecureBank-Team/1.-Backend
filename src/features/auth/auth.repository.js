@@ -1,12 +1,12 @@
-
 const defaultPrisma = require("../../../config/prisma");
 
 const createAuthRepository = (prisma = defaultPrisma) => {
+
     // =====================================
     // Find User By Email
     // =====================================
     const findUserByEmail = async (email) => {
-        return await prisma.users.findUnique({
+        return prisma.users.findUnique({
             where: { Email: email }
         });
     };
@@ -15,33 +15,23 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // Find User By ID
     // =====================================
     const findUserById = async (userId) => {
-        return await prisma.users.findUnique({
-            where: { UserID: Number(userId) }
+        return prisma.users.findUnique({
+            where: { UserID: userId }
         });
     };
 
     // =====================================
-    // Resolve Role Names
+    // Find Roles By Normalized Name
     // =====================================
-    const findRolesByNormalizedName = async (roleName) => {
-        const normalizedName = typeof roleName === "string"
-            ? roleName.trim().toLowerCase()
-            : "";
-
-        if (!normalizedName) return [];
-
-        const roles = await prisma.roles.findMany({
-            select: {
-                RoleID: true,
-                RoleName: true,
-                RoleKey: true
+    const findRolesByNormalizedName = async (normalizedName) => {
+        return prisma.roles.findMany({
+            where: {
+                RoleName: {
+                    equals: normalizedName,
+                    mode: "insensitive"
+                }
             }
         });
-
-        return roles.filter((role) =>
-            typeof role.RoleName === "string" &&
-            role.RoleName.trim().toLowerCase() === normalizedName
-        );
     };
 
     // =====================================
@@ -49,23 +39,13 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // =====================================
     const findAuthenticatedPrincipalByUserId = async (userId) => {
         const user = await prisma.users.findUnique({
-            where: { UserID: Number(userId) },
-            select: {
-                UserID: true,
-                FullName: true,
-                Email: true,
-                RoleID: true,
-                IsActive: true,
+            where: { UserID: userId },
+            include: {
                 Roles: {
-                    select: {
-                        RoleKey: true,
+                    include: {
                         RolePermissions: {
-                            select: {
-                                Permissions: {
-                                    select: {
-                                        PermissionName: true
-                                    }
-                                }
+                            include: {
+                                Permissions: true
                             }
                         }
                     }
@@ -75,15 +55,13 @@ const createAuthRepository = (prisma = defaultPrisma) => {
 
         if (!user) return null;
 
-        const roles = await prisma.roles.findMany({
-            select: { RoleKey: true }
+        const role = user.Roles;
+
+        const matchingRoleCount = await prisma.roles.count({
+            where: {
+                RoleKey: role?.RoleKey
+            }
         });
-
-        const roleKey = user.Roles?.RoleKey;
-
-        const matchingRoleCount = typeof roleKey === "string"
-            ? roles.filter((role) => role.RoleKey === roleKey).length
-            : 0;
 
         return {
             UserID: user.UserID,
@@ -91,13 +69,11 @@ const createAuthRepository = (prisma = defaultPrisma) => {
             Email: user.Email,
             RoleID: user.RoleID,
             IsActive: user.IsActive,
-            RoleKey: roleKey,
-            permissions: (user.Roles?.RolePermissions || [])
-                .map((item) => item.Permissions?.PermissionName)
-                .filter((permission) =>
-                    typeof permission === "string"
-                ),
-            matchingRoleCount
+            RoleKey: role?.RoleKey ?? null,
+            matchingRoleCount,
+            permissions: role?.RolePermissions?.map(
+                (item) => item.Permissions?.PermissionKey
+            ).filter(Boolean) ?? []
         };
     };
 
@@ -105,28 +81,42 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // Create Refresh Token
     // =====================================
     const createRefreshToken = async (data) => {
-        return await prisma.refreshTokens.create({
+        return prisma.refreshTokens.create({
             data
         });
     };
 
     // =====================================
-    // Find Refresh Token By Hash
+    // Find Refresh Token
     // =====================================
     const findRefreshTokenByHash = async (tokenHash) => {
-        return await prisma.refreshTokens.findUnique({
+        return prisma.refreshTokens.findUnique({
             where: { TokenHash: tokenHash }
         });
     };
 
     // =====================================
-    // Revoke One Refresh Token
+    // Revoke Refresh Token
     // =====================================
-    const revokeRefreshToken = async (tokenHash, userId) => {
-        return await prisma.refreshTokens.updateMany({
+    const revokeRefreshToken = async (tokenHash) => {
+        return prisma.refreshTokens.updateMany({
             where: {
                 TokenHash: tokenHash,
-                UserID: Number(userId),
+                RevokedAt: null
+            },
+            data: {
+                RevokedAt: new Date()
+            }
+        });
+    };
+
+    // =====================================
+    // Revoke All User Refresh Tokens
+    // =====================================
+    const revokeAllUserRefreshTokens = async (userId) => {
+        return prisma.refreshTokens.updateMany({
+            where: {
+                UserID: userId,
                 RevokedAt: null
             },
             data: {
@@ -140,55 +130,48 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // =====================================
     const rotateRefreshToken = async (
         oldTokenHash,
-        userId,
         newTokenData
     ) => {
-        return await prisma.$transaction(async (tx) => {
-            const now = new Date();
+        return prisma.$transaction(async (tx) => {
 
             const result = await tx.refreshTokens.updateMany({
                 where: {
                     TokenHash: oldTokenHash,
-                    UserID: Number(userId),
                     RevokedAt: null,
-                    ExpiresAt: { gt: now }
+                    ExpiresAt: {
+                        gt: new Date()
+                    }
                 },
                 data: {
-                    RevokedAt: now,
-                    ReplacedByTokenHash: newTokenData.TokenHash
+                    RevokedAt: new Date()
                 }
             });
 
             if (result.count !== 1) {
-                const error = new Error(
-                    "Refresh token has already been used, expired or revoked"
-                );
-
+                const error = new Error("Refresh token rejected");
                 error.code = "REFRESH_TOKEN_REJECTED";
                 throw error;
             }
 
-            return await tx.refreshTokens.create({
+            return tx.refreshTokens.create({
                 data: newTokenData
             });
         });
     };
 
     // =====================================
-    // Update Password And Revoke Sessions
-    // Uses optimistic concurrency protection
+    // Update Password And Revoke Tokens
     // =====================================
     const updatePasswordAndRevokeRefreshTokens = async (
         userId,
         passwordHash,
         expectedCurrentPasswordHash
     ) => {
-        return await prisma.$transaction(async (tx) => {
-            const now = new Date();
+        return prisma.$transaction(async (tx) => {
 
-            const userResult = await tx.users.updateMany({
+            const result = await tx.users.updateMany({
                 where: {
-                    UserID: Number(userId),
+                    UserID: userId,
                     PasswordHash: expectedCurrentPasswordHash,
                     IsActive: true
                 },
@@ -197,60 +180,53 @@ const createAuthRepository = (prisma = defaultPrisma) => {
                 }
             });
 
-            if (userResult.count !== 1) {
-                const error = new Error(
-                    "Password or account changed concurrently"
-                );
-
+            if (result.count !== 1) {
+                const error = new Error("Password change conflict");
                 error.code = "PASSWORD_CHANGE_CONFLICT";
                 throw error;
             }
 
             await tx.refreshTokens.updateMany({
                 where: {
-                    UserID: Number(userId),
+                    UserID: userId,
                     RevokedAt: null
                 },
                 data: {
-                    RevokedAt: now
+                    RevokedAt: new Date()
                 }
             });
 
-            return {
-                UserID: Number(userId)
-            };
+            return { success: true };
         });
     };
 
     // =====================================
     // Create Password Reset Token
-    // Invalidates previous unused tokens
     // =====================================
     const createPasswordResetToken = async (data) => {
-        return await prisma.$transaction(async (tx) => {
-            const now = new Date();
+        return prisma.$transaction(async (tx) => {
 
             await tx.passwordResetTokens.updateMany({
                 where: {
-                    UserID: Number(data.UserID),
+                    UserID: data.UserID,
                     UsedAt: null
                 },
                 data: {
-                    UsedAt: now
+                    UsedAt: new Date()
                 }
             });
 
-            return await tx.passwordResetTokens.create({
+            return tx.passwordResetTokens.create({
                 data
             });
         });
     };
 
     // =====================================
-    // Find Password Reset Token By Hash
+    // Find Password Reset Token
     // =====================================
     const findPasswordResetTokenByHash = async (tokenHash) => {
-        return await prisma.passwordResetTokens.findUnique({
+        return prisma.passwordResetTokens.findUnique({
             where: {
                 TokenHash: tokenHash
             }
@@ -261,7 +237,7 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // Invalidate Password Reset Token
     // =====================================
     const invalidatePasswordResetToken = async (tokenHash) => {
-        return await prisma.passwordResetTokens.updateMany({
+        return prisma.passwordResetTokens.updateMany({
             where: {
                 TokenHash: tokenHash,
                 UsedAt: null
@@ -274,68 +250,59 @@ const createAuthRepository = (prisma = defaultPrisma) => {
 
     // =====================================
     // Reset Password And Consume Token
-    // Atomic transaction
     // =====================================
     const resetPasswordAndConsumeToken = async (
         tokenHash,
         passwordHash
     ) => {
-        return await prisma.$transaction(async (tx) => {
-            const now = new Date();
+        return prisma.$transaction(async (tx) => {
 
-            const tokenResult =
-                await tx.passwordResetTokens.updateMany({
-                    where: {
-                        TokenHash: tokenHash,
-                        UsedAt: null,
-                        ExpiresAt: {
-                            gt: now
-                        }
-                    },
-                    data: {
-                        UsedAt: now
+            const tokenResult = await tx.passwordResetTokens.updateMany({
+                where: {
+                    TokenHash: tokenHash,
+                    UsedAt: null,
+                    ExpiresAt: {
+                        gt: new Date()
                     }
-                });
+                },
+                data: {
+                    UsedAt: new Date()
+                }
+            });
 
             if (tokenResult.count !== 1) {
-                const error = new Error(
-                    "Password reset token is invalid, expired or already used"
-                );
-
+                const error = new Error("Password reset token rejected");
                 error.code = "PASSWORD_RESET_TOKEN_REJECTED";
                 throw error;
             }
 
-            const token =
-                await tx.passwordResetTokens.findUnique({
-                    where: {
-                        TokenHash: tokenHash
-                    },
-                    select: {
-                        UserID: true
-                    }
-                });
+            const token = await tx.passwordResetTokens.findUnique({
+                where: {
+                    TokenHash: tokenHash
+                }
+            });
 
             if (!token) {
-                const error = new Error(
-                    "Password reset token not found"
-                );
-
+                const error = new Error("Password reset token rejected");
                 error.code = "PASSWORD_RESET_TOKEN_REJECTED";
                 throw error;
             }
 
-            const user = await tx.users.update({
+            const userResult = await tx.users.updateMany({
                 where: {
-                    UserID: token.UserID
+                    UserID: token.UserID,
+                    IsActive: true
                 },
                 data: {
                     PasswordHash: passwordHash
-                },
-                select: {
-                    UserID: true
                 }
             });
+
+            if (userResult.count !== 1) {
+                const error = new Error("Password reset rejected");
+                error.code = "PASSWORD_RESET_TOKEN_REJECTED";
+                throw error;
+            }
 
             await tx.refreshTokens.updateMany({
                 where: {
@@ -343,23 +310,23 @@ const createAuthRepository = (prisma = defaultPrisma) => {
                     RevokedAt: null
                 },
                 data: {
-                    RevokedAt: now
+                    RevokedAt: new Date()
                 }
             });
 
-            return user;
+            return { success: true };
         });
     };
 
     // =====================================
     // Count Failed Login Attempts
     // =====================================
-    const countFailedLoginAttempts = async (email, since) => {
-        return await prisma.loginAttempts.count({
+    const countFailedLoginAttempts = async (userId, since) => {
+        return prisma.loginAttempts.count({
             where: {
-                Email: email,
+                UserID: userId,
                 IsSuccessful: false,
-                AttemptTime: {
+                AttemptedAt: {
                     gte: since
                 }
             }
@@ -369,14 +336,14 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // =====================================
     // Find Latest Failed Login Attempt
     // =====================================
-    const findLatestFailedLoginAttempt = async (email) => {
-        return await prisma.loginAttempts.findFirst({
+    const findLatestFailedLoginAttempt = async (userId) => {
+        return prisma.loginAttempts.findFirst({
             where: {
-                Email: email,
+                UserID: userId,
                 IsSuccessful: false
             },
             orderBy: {
-                AttemptTime: "desc"
+                AttemptedAt: "desc"
             }
         });
     };
@@ -384,48 +351,32 @@ const createAuthRepository = (prisma = defaultPrisma) => {
     // =====================================
     // Create Login Attempt
     // =====================================
-    const createLoginAttempt = async ({
-        userId,
-        email,
-        isSuccessful
-    }) => {
-        return await prisma.loginAttempts.create({
-            data: {
-                UserID: userId,
-                Email: email,
-                IsSuccessful: isSuccessful
-            }
+    const createLoginAttempt = async (data) => {
+        return prisma.loginAttempts.create({
+            data
         });
     };
 
-    // =====================================
-    // Repository Exports
-    // =====================================
     return {
         findUserByEmail,
         findUserById,
         findRolesByNormalizedName,
         findAuthenticatedPrincipalByUserId,
-
         createRefreshToken,
         findRefreshTokenByHash,
         revokeRefreshToken,
+        revokeAllUserRefreshTokens,
         rotateRefreshToken,
-
         updatePasswordAndRevokeRefreshTokens,
-
         createPasswordResetToken,
         findPasswordResetTokenByHash,
         invalidatePasswordResetToken,
         resetPasswordAndConsumeToken,
-
         countFailedLoginAttempts,
         findLatestFailedLoginAttempt,
         createLoginAttempt
     };
 };
 
-module.exports = {
-    ...createAuthRepository(),
-    createAuthRepository
-};
+module.exports = createAuthRepository();
+module.exports.createAuthRepository = createAuthRepository;
